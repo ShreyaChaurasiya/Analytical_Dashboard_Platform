@@ -51,7 +51,7 @@ function ProtectedRoute({ children }) {
 }
 
 function PublicOnlyRoute({ children }) {
-  return isAuthenticated() ? <Navigate to="/" replace /> : children;
+  return isAuthenticated() ? <Navigate to="/dashboard" replace /> : children;
 }
 
 function App() {
@@ -78,7 +78,7 @@ function App() {
         <Route path="/register" element={<PublicOnlyRoute><Registration /></PublicOnlyRoute>} />
         <Route path="/registration" element={<PublicOnlyRoute><Registration /></PublicOnlyRoute>} />
       </Route>
-      <Route path="*" element={<Navigate to={isAuthenticated() ? "/" : "/registration"} replace />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }

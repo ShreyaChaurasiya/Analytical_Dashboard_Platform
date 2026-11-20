@@ -226,9 +226,7 @@ function Home() {
         }
 
         let isCurrent = true;
-        apiRequest("/api/settings", {
-            token,
-        })
+        apiRequest("/api/settings", { token })
             .then((settings) => {
                 if (!isCurrent) return;
                 setSettingsError("");
