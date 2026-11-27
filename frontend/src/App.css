@@ -3049,6 +3049,8 @@ html[data-adp-theme="dark"] .workspace-filterbar,
 html[data-adp-theme="dark"] .dashboard-panel,
 html[data-adp-theme="dark"] .metric-card,
 html[data-adp-theme="dark"] .analysis-progress-card { background: #1b2820; color: #e8efe9; border-color: #3c5142; }
+.analysis-sample-note { margin: -4px 0 18px; padding: 10px 13px; border-left: 3px solid #55785c; background: #f4f7f1; color: #415347; font-size: 12px; line-height: 1.5; }
+html[data-adp-theme="dark"] .analysis-sample-note { border-color: #78977b; background: #1b2820; color: #d6e1d7; }
 html[data-adp-theme="dark"] .workspace-filterbar > span:not(.workspace-updated),
 html[data-adp-theme="dark"] .dashboard-panel h2,
 html[data-adp-theme="dark"] .empty-panel-body strong,
@@ -4003,17 +4005,6 @@ html[data-adp-theme="dark"] .folder-dataset-heading { border-color: #3c5142; }
 .registration-identity summary span { color: #718198; font-size: 10px; }
 .registration-identity-fields { margin-top: 14px; }
 .registration-privacy-note { margin-top: 10px; color: #718198; font-size: 10px; }
-.registration-account-note {
-    padding: 12px 14px;
-    border-left: 3px solid #78a487;
-    border-radius: 0 6px 6px 0;
-    background: #f3f5ef;
-    color: #30475c;
-    font-size: 11px;
-    line-height: 1.55;
-}
-.registration-account-note strong { display: block; margin-bottom: 3px; color: #203b56; font-size: 11px; }
-.registration-account-note p { margin: 0; }
 .registration-button:not(.registration-button-link) {
     min-height: 46px;
     padding: 11px 16px;
@@ -4040,8 +4031,7 @@ html[data-adp-theme="dark"] .registration-section-title,
 html[data-adp-theme="dark"] .registration-fields-heading h2,
 html[data-adp-theme="dark"] .registration-choice strong,
 html[data-adp-theme="dark"] .registration-identity summary,
-html[data-adp-theme="dark"] .registration-identity summary .registration-identity-title,
-html[data-adp-theme="dark"] .registration-account-note strong { color: #e8efe9; }
+html[data-adp-theme="dark"] .registration-identity summary .registration-identity-title { color: #e8efe9; }
 html[data-adp-theme="dark"] .registration-card .login-description,
 html[data-adp-theme="dark"] .registration-required-note,
 html[data-adp-theme="dark"] .registration-section-copy,
@@ -4052,8 +4042,7 @@ html[data-adp-theme="dark"] .registration-signin,
 html[data-adp-theme="dark"] .registration-identity summary span { color: #b7c7bc; }
 html[data-adp-theme="dark"] .registration-account-type,
 html[data-adp-theme="dark"] .registration-choice,
-html[data-adp-theme="dark"] .registration-identity,
-html[data-adp-theme="dark"] .registration-account-note { border-color: #3c5142; background: #17231b; }
+html[data-adp-theme="dark"] .registration-identity { border-color: #3c5142; background: #17231b; }
 html[data-adp-theme="dark"] .registration-field input,
 html[data-adp-theme="dark"] .registration-field select,
 html[data-adp-theme="dark"] .registration-field textarea { border-color: #536b59; background: #111a14; color: #f1f6f2; }

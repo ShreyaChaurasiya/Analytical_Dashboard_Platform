@@ -54,6 +54,7 @@ def record_audit_event(
     resource_type: str,
     actor_user_id: int | None = None,
     resource_id: str | int | None = None,
+    ip: str | None = None,
     outcome: str = "success",
     details: dict[str, Any] | None = None,
 ) -> AuditLog:
@@ -87,6 +88,7 @@ def record_audit_event(
         action=_label(action, "Action", 100),
         resource_type=_label(resource_type, "Resource type", 80),
         resource_id=str(resource_id) if resource_id is not None else None,
+        ip=ip[:45] if ip else None,
         outcome=normalized_outcome,
         details=normalized_details,
     )

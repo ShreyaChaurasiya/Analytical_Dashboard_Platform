@@ -1,206 +1,72 @@
-"""Orchestrate dataset processing for a background worker."""
+"""Database operations for queued dataset-analysis jobs."""
 
 from __future__ import annotations
 
-import logging
-from collections.abc import Callable
-from typing import Any
+from datetime import datetime, timezone
+from uuid import uuid4
 
-from app.services.analysis_service import summarize_dataset
-from app.services.dataset_service import read_stored_dataset
-from app.services.processing_service import (
-    DEFAULT_MISSING_MARKERS,
-    apply_numeric_roles,
-    infer_column_roles,
-    inspect_missing_markers,
-    normalize_missing_values,
-)
-from app.services.quality_service import inspect_quality
+from sqlalchemy.orm import Session
 
+from app.models.job import Job
 
-logger = logging.getLogger(__name__)
-
-
-def _job_result(
-    dataset_id: str,
-    dataset_version_id: str | None,
-    status: str,
+def create_job(
+    db: Session,
     *,
-    row_count: int | None = None,
-    column_count: int | None = None,
-    analysis: dict[str, Any] | None = None,
-    quality: dict[str, Any] | None = None,
-    column_roles: dict[str, Any] | None = None,
-    missing_marker_preview: dict[str, Any] | None = None,
-    failures: list[dict[str, str]] | None = None,
-    **additional_fields: Any,
-) -> dict[str, Any]:
-    return {
-        "dataset_id": dataset_id,
-        "dataset_version_id": dataset_version_id,
-        "status": status,
-        "row_count": row_count,
-        "column_count": column_count,
-        "analysis": analysis,
-        "quality": quality,
-        "column_roles": column_roles,
-        "missing_marker_preview": missing_marker_preview,
-        "failures": failures or [],
-        **additional_fields,
-    }
+    user_id: int,
+    dataset_id: int,
+    dataset_version_id: int,
+    job_type: str = "analysis",
+) -> Job:
+    """Create and flush a queued job so its ID can be sent to Celery."""
+    job_id = str(uuid4())
+    job = Job(
+        id=job_id,
+        celery_task_id=job_id,
+        user_id=user_id,
+        dataset_id=dataset_id,
+        dataset_version_id=dataset_version_id,
+        type=job_type,
+        status="queued",
+        progress=0,
+    )
+    db.add(job)
+    db.flush()
+    return job
 
 
-def _run_stage(
-    dataset_id: str,
-    stage: str,
-    error_message: str,
-    operation: Callable[[], Any],
-    failures: list[dict[str, str]],
-) -> Any | None:
-    try:
-        return operation()
-    except Exception:
-        logger.exception("Dataset %s stage failed", stage, extra={"dataset_id": dataset_id})
-        failures.append({"stage": stage, "message": error_message})
+def mark_job_running(db: Session, job_id: str) -> Job | None:
+    """Mark a queued job as running and persist its first start time."""
+    job = db.get(Job, job_id)
+    if job is None or job.status in {"done", "failed"}:
+        return job
+    job.status = "running"
+    job.progress = max(job.progress, 5)
+    job.started_at = job.started_at or datetime.now(timezone.utc)
+    job.error = None
+    db.flush()
+    return job
+
+
+def update_job_progress(db: Session, job_id: str, progress: int) -> Job | None:
+    """Persist bounded progress for a currently running job."""
+    if not 0 <= progress <= 100:
+        raise ValueError("Job progress must be between 0 and 100.")
+    job = db.get(Job, job_id)
+    if job is None or job.status != "running":
+        return job
+    job.progress = max(job.progress, progress)
+    db.flush()
+    return job
+
+
+def finish_job(db: Session, job_id: str, *, error: str | None = None) -> Job | None:
+    """Mark a job done or failed and set its finish timestamp."""
+    job = db.get(Job, job_id)
+    if job is None:
         return None
-
-
-def run_dataset_analysis(
-    dataset_id: str,
-    dataset_version_id: str | None = None,
-    *,
-    missing_markers: set[str] | None = None,
-    analytical_type_overrides: dict[str, str] | None = None,
-    approve_invalid_numeric_as_missing: set[str] | None = None,
-    confirm_processing: bool = False,
-    has_header: bool = True,
-    delimiter: str | None = None,
-    sheet_name: str | None = None,
-) -> dict[str, Any]:
-    """Run loading, missing-value normalization, quality, and analysis steps.
-
-    This is the worker callable. A Celery task can invoke it and persist the
-    returned result together with its job record when the database models are
-    ready. Each analysis stage is isolated so one failure does not erase the
-    other stage's result.
-    """
-    try:
-        original = read_stored_dataset(
-            dataset_id,
-            has_header=has_header,
-            delimiter=delimiter,
-            sheet_name=sheet_name,
-        )
-    except Exception:
-        logger.exception("Dataset loading failed", extra={"dataset_id": dataset_id})
-        return _job_result(
-            dataset_id,
-            dataset_version_id,
-            "failed",
-            failures=[{"stage": "load", "message": "The dataset could not be read."}],
-        )
-
-    marker_preview = None
-    column_roles = None
-    try:
-        marker_preview = inspect_missing_markers(original)
-        applied_markers = {
-            marker.strip().casefold()
-            for marker in (DEFAULT_MISSING_MARKERS if missing_markers is None else missing_markers)
-        }
-        processed = normalize_missing_values(original, applied_markers)
-        column_roles = infer_column_roles(processed, analytical_type_overrides)
-        if not confirm_processing:
-            return _job_result(
-                dataset_id,
-                dataset_version_id,
-                "review_required",
-                row_count=original.height,
-                column_count=original.width,
-                column_roles=column_roles,
-                missing_marker_preview=marker_preview,
-                proposed_missing_markers=sorted(applied_markers),
-                applied_missing_markers=[],
-                source_preserved=True,
-            )
-        processed, column_roles = apply_numeric_roles(
-            processed,
-            column_roles,
-            approve_invalid_as_missing=approve_invalid_numeric_as_missing,
-        )
-        analytical_types = {
-            name: details["analytical_type"]
-            for name, details in column_roles.items()
-        }
-    except ValueError as exc:
-        logger.info("Dataset processing options were rejected", extra={"dataset_id": dataset_id})
-        return _job_result(
-            dataset_id,
-            dataset_version_id,
-            "failed",
-            row_count=original.height,
-            column_count=original.width,
-            column_roles=column_roles,
-            missing_marker_preview=marker_preview,
-            failures=[{"stage": "processing", "message": str(exc)}],
-        )
-    except Exception:
-        logger.exception("Dataset preparation failed", extra={"dataset_id": dataset_id})
-        return _job_result(
-            dataset_id,
-            dataset_version_id,
-            "failed",
-            row_count=original.height,
-            column_count=original.width,
-            column_roles=column_roles,
-            missing_marker_preview=marker_preview,
-            failures=[{"stage": "processing", "message": "The dataset could not be prepared."}],
-        )
-
-    failures: list[dict[str, str]] = []
-    analysis = _run_stage(
-        dataset_id,
-        "analysis",
-        "Descriptive analysis could not complete.",
-        lambda: summarize_dataset(
-            processed,
-            analytical_types=analytical_types,
-            dataset_id=dataset_id,
-            dataset_version_id=dataset_version_id,
-        ),
-        failures,
-    )
-    quality = _run_stage(
-        dataset_id,
-        "quality",
-        "Data-quality checks could not complete.",
-        lambda: inspect_quality(
-            processed,
-            analytical_types=analytical_types,
-        ),
-        failures,
-    )
-
-    if analysis is not None and quality is not None:
-        status = "completed"
-    elif analysis is not None or quality is not None:
-        status = "partial"
-    else:
-        status = "failed"
-
-    return _job_result(
-        dataset_id,
-        dataset_version_id,
-        status,
-        row_count=processed.height,
-        column_count=processed.width,
-        analysis=analysis,
-        quality=quality,
-        column_roles=column_roles,
-        missing_marker_preview=marker_preview,
-        failures=failures,
-        applied_missing_markers=sorted(applied_markers),
-        approved_invalid_numeric_as_missing=sorted(approve_invalid_numeric_as_missing or set()),
-        processing_confirmed=True,
-        source_preserved=True,
-    )
+    job.status = "failed" if error is not None else "done"
+    job.progress = 100
+    job.error = error[:1000] if error is not None else None
+    job.finished_at = datetime.now(timezone.utc)
+    db.flush()
+    return job

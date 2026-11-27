@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { apiRequest } from "../api/client";
+import { getAccessToken, apiRequest } from "../api/client";
 
 function Quality() {
     const [searchParams, setSearchParams] = useSearchParams();
@@ -17,7 +17,7 @@ function Quality() {
 
     useEffect(() => {
         let isCurrent = true;
-        apiRequest("/api/datasets", { token: window.localStorage.getItem("adp-access-token") })
+        apiRequest("/api/datasets", { token: getAccessToken() })
             .then((result) => {
                 if (!isCurrent) return;
                 setDatasets(result);
@@ -58,7 +58,7 @@ function Quality() {
         setIssues([]);
         setAnalysis(null);
         setNeedsAnalysis(false);
-        const token = window.localStorage.getItem("adp-access-token");
+        const token = getAccessToken();
         Promise.all([
             apiRequest(`/api/analysis/datasets/${encodeURIComponent(datasetId)}/analysis`, { token }),
             apiRequest(`/api/quality/datasets/${encodeURIComponent(datasetId)}/issues`, { token }),
@@ -106,12 +106,12 @@ function Quality() {
                 `/api/analysis/datasets/${encodeURIComponent(datasetId)}/analysis`,
                 {
                     method: "POST",
-                    token: window.localStorage.getItem("adp-access-token"),
+                    token: getAccessToken(),
                 },
             );
             const issueRows = await apiRequest(
                 `/api/quality/datasets/${encodeURIComponent(datasetId)}/issues`,
-                { token: window.localStorage.getItem("adp-access-token") },
+                { token: getAccessToken() },
             );
             setAnalysis(result);
             setIssues(issueRows);

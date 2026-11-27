@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { apiRequest } from "../api/client";
+import { getAccessToken, apiRequest } from "../api/client";
 
 const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024;
 const SUPPORTED_EXTENSIONS = [
@@ -81,7 +81,7 @@ function Upload() {
                 const dataset = await apiRequest("/api/datasets/upload", {
                     method: "POST",
                     body: formData,
-                    token: window.localStorage.getItem("adp-access-token"),
+                    token: getAccessToken(),
                 });
                 uploaded.push(dataset);
             } catch (uploadError) {

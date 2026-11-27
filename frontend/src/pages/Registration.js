@@ -169,10 +169,6 @@ function Registration() {
                         </label>
                     </div>
 
-                    <div className="registration-account-note">
-                        <strong>What happens next</strong>
-                        <p>Your username and temporary password will be emailed after registration. Sign in with those details, verify the email code, then change the temporary password before opening the dashboard.</p>
-                    </div>
                     {error && <p className="registration-error" role="alert">{error}</p>}
                     <button className="registration-button" type="submit" disabled={isSubmitting}>
                         {isSubmitting ? "Submitting…" : "Submit registration"}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { apiRequest } from "../api/client";
+import { apiRequest, setAccessToken } from "../api/client";
 
 function LoginOtp() {
     const navigate = useNavigate();
@@ -40,8 +40,7 @@ function LoginOtp() {
                 method: "POST",
                 body: JSON.stringify({ challenge_id: challengeId, code: code.trim() }),
             });
-            window.localStorage.setItem("adp-access-token", result.access_token);
-            window.localStorage.setItem("adp-authenticated", "true");
+            setAccessToken(result.access_token);
             window.dispatchEvent(new Event("adp-auth-changed"));
             if (result.password_reset_required) {
                 navigate("/reset-password", { replace: true });

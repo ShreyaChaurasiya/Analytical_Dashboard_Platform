@@ -4,10 +4,11 @@ import base64
 import hashlib
 import hmac
 import secrets
-import os
 from datetime import datetime, timedelta, timezone
 
 from jose import JWTError, jwt
+
+from app.core.config import settings
 
 def generate_temporary_password(length: int = 16) -> str:
     alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%"
@@ -46,15 +47,12 @@ def verify_password(password: str, encoded_hash: str) -> bool:
 
 
 JWT_ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 30
-
-
 def create_access_token(
     *,
     subject: str,
     expires_delta: timedelta | None = None,
 ) -> str:
-    secret_key = os.getenv("JWT_SECRET_KEY")
+    secret_key = settings.jwt_secret_key
     if not secret_key:
         raise RuntimeError("JWT_SECRET_KEY is not configured")
 
@@ -62,7 +60,7 @@ def create_access_token(
     expires_at = now + (
         expires_delta
         if expires_delta is not None
-        else timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+        else timedelta(minutes=settings.access_token_expire_minutes)
     )
 
     payload = {
@@ -75,7 +73,7 @@ def create_access_token(
 
 
 def decode_access_token(token: str) -> str | None:
-    secret_key = os.getenv("JWT_SECRET_KEY")
+    secret_key = settings.jwt_secret_key
     if not secret_key:
         raise RuntimeError("JWT_SECRET_KEY is not configured")
 

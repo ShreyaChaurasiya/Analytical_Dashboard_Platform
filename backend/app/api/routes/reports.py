@@ -1,7 +1,9 @@
 import logging
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -15,10 +17,12 @@ from app.models.report import Report
 from app.models.user import User
 from app.schemas.report import ReportCreate, ReportPreview, ReportSummary
 from app.services.dataset_service import get_owned_dataset
+from app.services.audit_service import record_audit_event
 from app.services.report_service import generate_report
 from app.services.storage_service import (
     delete_report_file,
-    get_report_file_path,
+    open_report_file,
+    report_file_exists,
     save_report_file,
 )
 
@@ -92,7 +96,7 @@ def create_report(
         dataset_id=dataset.id,
         analysis_id=analysis.id,
         format=request.format,
-        file_path=str(stored_path),
+        file_path=stored_path,
     )
     db.add(report)
     try:
@@ -104,7 +108,7 @@ def create_report(
     except SQLAlchemyError as error:
         db.rollback()
         try:
-            stored_path.unlink(missing_ok=True)
+            delete_report_file(stored_path)
         except OSError:
             logger.exception("Could not remove report file after database failure.")
         raise HTTPException(
@@ -193,43 +197,68 @@ def preview_report(
 @router.get("/reports/{report_id}/download")
 def download_report(
     report_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     report, _ = _get_owned_report(db, report_id, current_user.id)
     try:
-        file_path = get_report_file_path(report.file_path)
-    except ValueError as error:
+        if not report_file_exists(report.file_path):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="The report file is no longer available.",
+            )
+        stream = open_report_file(report.file_path)
+    except HTTPException:
+        raise
+    except Exception as error:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="The stored report path is invalid.",
+            detail="The stored report file could not be opened.",
         ) from error
-    if not file_path.is_file():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="The report file is no longer available.",
-        )
     media_type = (
         "application/pdf"
         if report.format == "pdf"
         else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     )
-    return FileResponse(
-        file_path,
+    record_audit_event(
+        db,
+        action="report.download",
+        resource_type="report",
+        actor_user_id=current_user.id,
+        resource_id=report.id,
+        ip=request.client.host if request.client else None,
+        details={"format": report.format, "dataset_id": report.dataset_id},
+    )
+    db.commit()
+    filename = f"adp-dataset-{report.dataset_id}-report-{report.id}.{report.format}"
+    return StreamingResponse(
+        iter(lambda: stream.read(64 * 1024), b""),
         media_type=media_type,
-        filename=f"adp-dataset-{report.dataset_id}-report-{report.id}.{report.format}",
+        headers={"Content-Disposition": f"attachment; filename=\"{quote(filename)}\""},
+        background=BackgroundTask(stream.close),
     )
 
 
 @router.delete("/reports/{report_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_report(
     report_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Response:
     report, _ = _get_owned_report(db, report_id, current_user.id)
     file_path = report.file_path
     try:
+        record_audit_event(
+            db,
+            action="report.delete",
+            resource_type="report",
+            actor_user_id=current_user.id,
+            resource_id=report.id,
+            ip=request.client.host if request.client else None,
+            details={"dataset_id": report.dataset_id},
+        )
         db.delete(report)
         db.commit()
     except SQLAlchemyError as error:
@@ -242,7 +271,7 @@ def delete_report(
 
     try:
         delete_report_file(file_path)
-    except (OSError, ValueError) as error:
+    except Exception as error:
         logger.exception("Report %s was deleted from the database, but its file could not be removed.", report_id)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

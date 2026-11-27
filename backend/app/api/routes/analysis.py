@@ -1,36 +1,22 @@
 import logging
-
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
+from app.celery_app import celery_app
 from app.db.session import get_db
 from app.models.analysis import Analysis
-from app.models.dataset import Dataset
 from app.models.quality_issue import QualityIssue
 from app.models.user import User
 from app.schemas.analysis import AnalysisResponse
-from app.services.analysis_service import analyze_dataframe
+from app.schemas.job import JobCreated
 from app.services.dataset_service import get_owned_dataset, latest_version
-from app.services.quality_service import find_quality_issues
-from app.services.storage_service import get_dataset_file_path
-from app.services.validation_service import load_dataset_dataframe
+from app.services.job_service import create_job, finish_job
 
 router = APIRouter(tags=["analysis"])
 logger = logging.getLogger(__name__)
-
-
-def _load_dataframe(dataset: Dataset, file_path: str):
-    try:
-        path = get_dataset_file_path(file_path)
-        return load_dataset_dataframe(path.read_bytes(), dataset.file_type or "")
-    except (OSError, ValueError) as error:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="The stored dataset file is unavailable or invalid.",
-        ) from error
 
 
 def _analysis_response(db: Session, analysis: Analysis) -> AnalysisResponse:
@@ -51,14 +37,14 @@ def _analysis_response(db: Session, analysis: Analysis) -> AnalysisResponse:
 
 @router.post(
     "/datasets/{dataset_id}/analysis",
-    response_model=AnalysisResponse,
-    status_code=status.HTTP_201_CREATED,
+    response_model=JobCreated,
+    status_code=status.HTTP_202_ACCEPTED,
 )
 def start_analysis(
     dataset_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-) -> AnalysisResponse:
+) -> JobCreated:
     dataset = get_owned_dataset(db, dataset_id, current_user.id)
     version = latest_version(dataset)
     if version is None:
@@ -67,38 +53,44 @@ def start_analysis(
             detail="Upload a dataset version before running analysis.",
         )
 
-    dataframe = _load_dataframe(dataset, version.file_path)
-    results = analyze_dataframe(dataframe)
-    issues = find_quality_issues(dataframe)
-    analysis = Analysis(
-        dataset_id=dataset.id,
-        dataset_version_id=version.id,
-        results=results,
-    )
-    db.add(analysis)
     try:
-        db.flush()
-        db.add_all(
-            [
-                QualityIssue(
-                    dataset_id=dataset.id,
-                    analysis_id=analysis.id,
-                    **issue,
-                )
-                for issue in issues
-            ]
+        job = create_job(
+            db,
+            user_id=current_user.id,
+            dataset_id=dataset.id,
+            dataset_version_id=version.id,
         )
-        db.flush()
-        response = _analysis_response(db, analysis)
+        job_id = job.id
         db.commit()
-        return response
     except SQLAlchemyError as error:
         db.rollback()
-        logger.exception("Could not save analysis results for dataset %s.", dataset.id)
+        logger.exception("Could not queue analysis job for dataset %s.", dataset.id)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="The analysis results could not be saved.",
+            detail="The analysis job could not be created.",
         ) from error
+    try:
+        celery_app.send_task(
+            "app.workers.tasks.analyze_dataset", args=[job_id], task_id=job_id
+        )
+    except Exception as error:
+        logger.exception("Could not enqueue analysis job %s.", job_id)
+        finish_job(
+            db,
+            job_id,
+            error="The background worker is unavailable. Start Redis and a Celery worker, then retry.",
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The analysis worker is unavailable. Start Redis and a Celery worker, then retry.",
+        ) from error
+    return JobCreated(
+        id=job_id,
+        status="queued",
+        progress=0,
+        status_url=f"/api/jobs/{job_id}",
+    )
 
 
 @router.get(

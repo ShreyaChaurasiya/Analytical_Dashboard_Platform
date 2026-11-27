@@ -21,7 +21,7 @@ import "./App.css";
 
 function isAuthenticated() {
   try {
-    return Boolean(window.localStorage.getItem("adp-access-token"));
+    return Boolean(window.localStorage.getItem("adp-authenticated"));
   } catch {
     return false;
   }

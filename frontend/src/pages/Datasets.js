@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { apiRequest } from "../api/client";
+import { getAccessToken, apiRequest } from "../api/client";
 
 function Datasets() {
     const [datasets, setDatasets] = useState([]);
@@ -11,7 +11,7 @@ function Datasets() {
     useEffect(() => {
         let isCurrent = true;
         apiRequest("/api/datasets", {
-            token: window.localStorage.getItem("adp-access-token"),
+            token: getAccessToken(),
         })
             .then((result) => {
                 if (isCurrent) setDatasets(result);

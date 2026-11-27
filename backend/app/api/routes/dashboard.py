@@ -2,12 +2,14 @@ import csv
 import io
 import logging
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
+from starlette.background import BackgroundTask
 
 from app.api.deps import get_current_user
 from app.db.session import get_db
@@ -25,9 +27,11 @@ from app.schemas.dashboard import (
 )
 from app.schemas.dataset import DatasetDashboard
 from app.services.dataset_service import dataset_dashboard, dataset_summary, get_owned_dataset
+from app.services.audit_service import record_audit_event
 from app.services.storage_service import (
     delete_dashboard_export_file,
-    get_dashboard_export_file_path,
+    dashboard_export_exists,
+    open_dashboard_export,
     save_dashboard_export,
 )
 
@@ -236,8 +240,8 @@ def create_dashboard_summary_export(
     except SQLAlchemyError as error:
         db.rollback()
         try:
-            stored_path.unlink(missing_ok=True)
-        except OSError:
+            delete_dashboard_export_file(stored_path)
+        except Exception:
             logger.exception("Could not remove dashboard export after database failure.")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -261,6 +265,7 @@ def list_dashboard_exports(
 @router.get("/exports/{export_id}/download")
 def download_dashboard_export(
     export_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -273,23 +278,41 @@ def download_dashboard_export(
     if export is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dashboard download not found.")
     try:
-        file_path = get_dashboard_export_file_path(export.file_path)
-    except ValueError as error:
+        if not dashboard_export_exists(export.file_path):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="The stored dashboard download is no longer available.",
+            )
+        stream = open_dashboard_export(export.file_path)
+    except HTTPException:
+        raise
+    except Exception as error:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="The stored dashboard download path is invalid.",
+            detail="The stored dashboard download could not be opened.",
         ) from error
-    if not file_path.is_file():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="The stored dashboard download is no longer available.",
-        )
-    return FileResponse(file_path, media_type="text/csv", filename=export.file_name)
+    record_audit_event(
+        db,
+        action="dashboard_export.download",
+        resource_type="dashboard_export",
+        actor_user_id=current_user.id,
+        resource_id=export.id,
+        ip=request.client.host if request.client else None,
+        details={"file_name": export.file_name},
+    )
+    db.commit()
+    return StreamingResponse(
+        iter(lambda: stream.read(64 * 1024), b""),
+        media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=\"{quote(export.file_name)}\""},
+        background=BackgroundTask(stream.close),
+    )
 
 
 @router.delete("/exports/{export_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_dashboard_export(
     export_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Response:
@@ -303,6 +326,14 @@ def delete_dashboard_export(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dashboard download not found.")
     file_path = export.file_path
     try:
+        record_audit_event(
+            db,
+            action="dashboard_export.delete",
+            resource_type="dashboard_export",
+            actor_user_id=current_user.id,
+            resource_id=export.id,
+            ip=request.client.host if request.client else None,
+        )
         db.delete(export)
         db.commit()
     except SQLAlchemyError as error:
@@ -314,7 +345,7 @@ def delete_dashboard_export(
         ) from error
     try:
         delete_dashboard_export_file(file_path)
-    except (OSError, ValueError) as error:
+    except Exception as error:
         logger.exception("Dashboard export %s was deleted from the database, but its file could not be removed.", export_id)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

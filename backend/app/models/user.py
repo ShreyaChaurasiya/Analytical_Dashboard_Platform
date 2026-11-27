@@ -3,7 +3,7 @@
 from datetime import date, datetime
 from enum import Enum
 
-from sqlalchemy import Boolean, Date, DateTime, Integer, JSON, String, Text, func, text
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Integer, JSON, String, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -17,11 +17,17 @@ class RegistrationStatus(str, Enum):
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint("role IN ('admin', 'analyst')", name="ck_users_role"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     account_type: Mapped[str] = mapped_column(String(20), nullable=False)
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
     email: Mapped[str] = mapped_column(String(254), unique=True, index=True, nullable=False)
+    role: Mapped[str] = mapped_column(
+        String(20), default="analyst", server_default="analyst", nullable=False
+    )
     phone: Mapped[str] = mapped_column(String(20), nullable=False)
     date_of_birth: Mapped[date | None] = mapped_column(Date, nullable=True)
     organization: Mapped[str | None] = mapped_column(String(160), nullable=True)

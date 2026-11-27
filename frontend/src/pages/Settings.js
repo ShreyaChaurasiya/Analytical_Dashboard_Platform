@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { apiRequest } from "../api/client";
+import { getAccessToken, apiRequest, clearAccessSession, signOut as endSession } from "../api/client";
 
 const defaults = {
     full_name: "",
@@ -87,7 +87,7 @@ function Settings({ scope = "account" }) {
 
     useEffect(() => {
         let isCurrent = true;
-        const token = window.localStorage.getItem("adp-access-token");
+        const token = getAccessToken();
         const requests = [
             apiRequest("/api/settings", { token }),
             apiRequest("/api/datasets", { token }),
@@ -156,7 +156,7 @@ function Settings({ scope = "account" }) {
         try {
             const result = await apiRequest("/api/settings", {
                 method: "PATCH",
-                token: window.localStorage.getItem("adp-access-token"),
+                token: getAccessToken(),
                 body: JSON.stringify(changes),
             });
             setSettings({ ...defaults, ...result });
@@ -178,7 +178,7 @@ function Settings({ scope = "account" }) {
         try {
             const result = await apiRequest("/api/settings/profile", {
                 method: "PATCH",
-                token: window.localStorage.getItem("adp-access-token"),
+                token: getAccessToken(),
                 body: JSON.stringify(profile),
             });
             setSettings({ ...defaults, ...result });
@@ -206,7 +206,7 @@ function Settings({ scope = "account" }) {
         try {
             const result = await apiRequest("/api/settings/email-change", {
                 method: "POST",
-                token: window.localStorage.getItem("adp-access-token"),
+                token: getAccessToken(),
                 body: JSON.stringify({
                     new_email: emailChange.new_email,
                     current_password: emailChange.current_password,
@@ -230,7 +230,7 @@ function Settings({ scope = "account" }) {
         try {
             const result = await apiRequest("/api/settings/email-change/verify", {
                 method: "POST",
-                token: window.localStorage.getItem("adp-access-token"),
+                token: getAccessToken(),
                 body: JSON.stringify({
                     challenge_id: emailChallenge.challenge_id,
                     code: emailChange.code,
@@ -263,7 +263,7 @@ function Settings({ scope = "account" }) {
         try {
             await apiRequest(`/api/datasets/${encodeURIComponent(dataset.id)}`, {
                 method: "DELETE",
-                token: window.localStorage.getItem("adp-access-token"),
+                token: getAccessToken(),
             });
             setDatasets((current) => current.filter((item) => item.id !== dataset.id));
             setDatasetPendingDelete(null);
@@ -283,12 +283,10 @@ function Settings({ scope = "account" }) {
         try {
             const result = await apiRequest("/api/settings/account", {
                 method: "DELETE",
-                token: window.localStorage.getItem("adp-access-token"),
+                token: getAccessToken(),
                 body: JSON.stringify(accountDelete),
             });
-            window.localStorage.removeItem("adp-authenticated");
-            window.localStorage.removeItem("adp-access-token");
-            window.dispatchEvent(new Event("adp-auth-changed"));
+            clearAccessSession();
             const notification = result.notification_sent
                 ? " A confirmation email was sent."
                 : " The account was deleted, but the confirmation email could not be sent.";
@@ -312,10 +310,8 @@ function Settings({ scope = "account" }) {
         setMessage("Account deletion cancelled. Your account and data are unchanged.");
     };
 
-    const signOut = () => {
-        window.localStorage.removeItem("adp-authenticated");
-        window.localStorage.removeItem("adp-access-token");
-        window.dispatchEvent(new Event("adp-auth-changed"));
+    const signOut = async () => {
+        await endSession();
         navigate("/login", { replace: true });
     };
 

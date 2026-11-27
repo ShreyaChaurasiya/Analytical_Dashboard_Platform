@@ -3,15 +3,15 @@
 import hashlib
 import hmac
 import logging
-import os
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.config import settings
 from app.api.deps import get_current_user
 from app.core.security import verify_password
 from app.db.session import get_db
@@ -33,6 +33,7 @@ from app.schemas.settings import (
 )
 from app.services.dataset_service import get_owned_dataset
 from app.services.email_service import EmailDeliveryError, send_email
+from app.services.audit_service import record_audit_event
 from app.services.storage_service import (
     delete_dashboard_export_file,
     delete_dataset_file,
@@ -44,7 +45,7 @@ logger = logging.getLogger(__name__)
 
 
 def _email_change_digest(code: str) -> str:
-    secret = os.getenv("JWT_SECRET_KEY")
+    secret = settings.jwt_secret_key
     if not secret:
         raise RuntimeError("JWT_SECRET_KEY is not configured")
     return hmac.new(secret.encode("utf-8"), code.encode("utf-8"), hashlib.sha256).hexdigest()
@@ -287,6 +288,7 @@ def verify_email_change(
 @router.delete("/account", response_model=AccountDeletionResponse)
 def delete_account(
     request: AccountDeletionRequest,
+    http_request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> AccountDeletionResponse:
@@ -303,6 +305,7 @@ def delete_account(
             detail="The account name does not match. No data was deleted.",
         )
 
+    account_user_id = current_user.id
     account_email = current_user.email
     account_name = current_user.full_name
     datasets = db.scalars(
@@ -328,8 +331,19 @@ def delete_account(
     dashboard_export_paths = db.scalars(
         select(DashboardExport.file_path).where(DashboardExport.user_id == current_user.id)
     ).all()
-    db.delete(current_user)
     try:
+        record_audit_event(
+            db,
+            action="account.delete",
+            resource_type="user",
+            actor_user_id=current_user.id,
+            resource_id=current_user.id,
+            ip=http_request.client.host if http_request.client else None,
+        )
+        # Persist before removing the account; the FK then nulls actor_user_id
+        # while preserving the account-deletion event.
+        db.flush()
+        db.delete(current_user)
         db.commit()
     except SQLAlchemyError as error:
         db.rollback()
@@ -343,21 +357,21 @@ def delete_account(
     for file_path in dataset_paths:
         try:
             delete_dataset_file(file_path)
-        except (OSError, ValueError):
+        except Exception:
             storage_cleanup_complete = False
-            logger.exception("Could not remove a dataset file while deleting account %s.", account_email)
+            logger.exception("Could not remove a dataset file while deleting account user_id=%s.", account_user_id)
     for file_path in report_paths:
         try:
             delete_report_file(file_path)
-        except (OSError, ValueError):
+        except Exception:
             storage_cleanup_complete = False
-            logger.exception("Could not remove a report file while deleting account %s.", account_email)
+            logger.exception("Could not remove a report file while deleting account user_id=%s.", account_user_id)
     for file_path in dashboard_export_paths:
         try:
             delete_dashboard_export_file(file_path)
-        except (OSError, ValueError):
+        except Exception:
             storage_cleanup_complete = False
-            logger.exception("Could not remove a dashboard export while deleting account %s.", account_email)
+            logger.exception("Could not remove a dashboard export while deleting account user_id=%s.", account_user_id)
 
     notification_sent = True
     try:
@@ -372,7 +386,7 @@ def delete_account(
         )
     except EmailDeliveryError:
         notification_sent = False
-        logger.exception("Account %s was deleted, but the confirmation email was not delivered.", account_email)
+        logger.exception("Account user_id=%s was deleted, but the confirmation email was not delivered.", account_user_id)
 
     return AccountDeletionResponse(
         message=(

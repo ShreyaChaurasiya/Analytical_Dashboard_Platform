@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { API_BASE_URL, apiRequest } from "../api/client";
+import { getAccessToken, apiRequest, authenticatedFetch } from "../api/client";
 
 function Reports() {
     const [datasets, setDatasets] = useState([]);
@@ -24,7 +24,7 @@ function Reports() {
 
     useEffect(() => {
         let isCurrent = true;
-        const token = window.localStorage.getItem("adp-access-token");
+        const token = getAccessToken();
 
         Promise.all([
             apiRequest("/api/datasets", { token }),
@@ -66,7 +66,7 @@ function Reports() {
                 `/api/reports/datasets/${encodeURIComponent(datasetId)}/reports`,
                 {
                     method: "POST",
-                    token: window.localStorage.getItem("adp-access-token"),
+                    token: getAccessToken(),
                     body: JSON.stringify({ format }),
                 },
             );
@@ -87,7 +87,7 @@ function Reports() {
         setPreviewData(null);
         setPreviewUrl("");
         try {
-            const token = window.localStorage.getItem("adp-access-token");
+            const token = getAccessToken();
             const preview = await apiRequest(
                 `/api/reports/reports/${encodeURIComponent(report.id)}/preview`,
                 { token },
@@ -95,9 +95,9 @@ function Reports() {
             setPreviewData(preview);
 
             if (report.format === "pdf") {
-                const response = await fetch(
-                    `${API_BASE_URL}/api/reports/reports/${encodeURIComponent(report.id)}/download`,
-                    { headers: { Authorization: `******"adp-access-token")}` } },
+                const response = await authenticatedFetch(
+                    `/api/reports/reports/${encodeURIComponent(report.id)}/download`,
+                    { token: getAccessToken() },
                 );
                 if (!response.ok) {
                     const result = await response.json().catch(() => ({}));
@@ -117,13 +117,9 @@ function Reports() {
         setError("");
         setMessage("");
         try {
-            const response = await fetch(
-                `${API_BASE_URL}/api/reports/reports/${encodeURIComponent(report.id)}/download`,
-                {
-                    headers: {
-                        Authorization: `Bearer ${window.localStorage.getItem("adp-access-token")}`,
-                    },
-                },
+            const response = await authenticatedFetch(
+                `/api/reports/reports/${encodeURIComponent(report.id)}/download`,
+                { token: getAccessToken() },
             );
             if (!response.ok) {
                 const result = await response.json().catch(() => ({}));
@@ -153,7 +149,7 @@ function Reports() {
         try {
             await apiRequest(`/api/reports/reports/${encodeURIComponent(report.id)}`, {
                 method: "DELETE",
-                token: window.localStorage.getItem("adp-access-token"),
+                token: getAccessToken(),
             });
             setReports((current) => current.filter((item) => item.id !== report.id));
             if (previewReport?.id === report.id) {

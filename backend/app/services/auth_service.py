@@ -2,7 +2,6 @@
 
 import hashlib
 import hmac
-import os
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -10,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.models.login_challenge import LoginChallenge
 from app.models.password_reset_challenge import PasswordResetChallenge
 from app.models.user import RegistrationStatus, User
@@ -23,6 +23,7 @@ from app.core.security import (
     verify_password,
 )
 from app.services.email_service import EmailDeliveryError, send_email
+from app.services.session_service import revoke_user_refresh_sessions
 
 
 def _username_base(email: str) -> str:
@@ -57,6 +58,7 @@ def register_user(db: Session, payload: RegistrationCreate) -> RegistrationRespo
         account_type=payload.account_type,
         full_name=payload.full_name,
         email=email,
+        role="analyst",
         phone=payload.phone,
         date_of_birth=payload.date_of_birth,
         organization=payload.organization,
@@ -104,7 +106,7 @@ def register_user(db: Session, payload: RegistrationCreate) -> RegistrationRespo
 
 
 def _otp_digest(code: str) -> str:
-    secret = os.getenv("JWT_SECRET_KEY")
+    secret = settings.jwt_secret_key
     if not secret:
         raise RuntimeError("JWT_SECRET_KEY is not configured")
     return hmac.new(secret.encode("utf-8"), code.encode("utf-8"), hashlib.sha256).hexdigest()
@@ -297,6 +299,7 @@ def change_password(
     user.password_hash = hash_password(new_password)
     user.must_reset_password = False
     user.temporary_password_expires_at = None
+    revoke_user_refresh_sessions(db, user.id)
     db.commit()
 
 
@@ -367,4 +370,5 @@ def complete_password_reset(
     ):
         login_challenge.consumed_at = now
 
+    revoke_user_refresh_sessions(db, user.id)
     db.commit()

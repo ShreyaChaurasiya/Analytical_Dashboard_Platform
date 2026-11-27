@@ -4,12 +4,12 @@ import { NavLink } from "react-router-dom";
 function PrimarySidebar({ includeSettings = true, includeSettingsCategories = false }) {
     const [isOpen, setIsOpen] = useState(true);
     const [isAuthenticated, setIsAuthenticated] = useState(() => {
-        try { return Boolean(window.localStorage.getItem("adp-access-token")); }
+        try { return Boolean(window.localStorage.getItem("adp-authenticated")); }
         catch { return false; }
     });
     useEffect(() => {
         const refreshAuthState = () => {
-            try { setIsAuthenticated(Boolean(window.localStorage.getItem("adp-access-token"))); }
+            try { setIsAuthenticated(Boolean(window.localStorage.getItem("adp-authenticated"))); }
             catch { setIsAuthenticated(false); }
         };
         window.addEventListener("storage", refreshAuthState);

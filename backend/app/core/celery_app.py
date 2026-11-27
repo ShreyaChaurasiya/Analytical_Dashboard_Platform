@@ -1,1 +1,5 @@
-"""Celery app. Empty for now."""
+"""Compatibility import for the application Celery instance."""
+
+from app.celery_app import celery_app
+
+__all__ = ["celery_app"]

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { apiRequest } from "../api/client";
+import { getAccessToken, apiRequest } from "../api/client";
 
 function Datasetdetails() {
     const { datasetId } = useParams();
@@ -13,7 +13,7 @@ function Datasetdetails() {
 
     useEffect(() => {
         let isCurrent = true;
-        const token = window.localStorage.getItem("adp-access-token");
+        const token = getAccessToken();
         Promise.all([
             apiRequest(`/api/datasets/${encodeURIComponent(datasetId)}`, { token }),
             apiRequest(`/api/analysis/datasets/${encodeURIComponent(datasetId)}/analysis`, { token }),
@@ -43,7 +43,7 @@ function Datasetdetails() {
                 `/api/analysis/datasets/${encodeURIComponent(datasetId)}/analysis`,
                 {
                     method: "POST",
-                    token: window.localStorage.getItem("adp-access-token"),
+                    token: getAccessToken(),
                 },
             );
             setAnalysis(result);

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { API_BASE_URL, apiRequest } from "../api/client";
+import { getAccessToken, apiRequest, authenticatedFetch } from "../api/client";
 
 const DASHBOARD_WIDGETS = [
     { id: "value-distribution", label: "Category breakdown" },
@@ -32,6 +32,52 @@ function formatValue(value) {
 }
 
 const CHART_COLORS = ["#2878b5", "#32a27a", "#e39b3d", "#8d6ac8", "#d56f68", "#4a9da7"];
+
+async function runAnalysisJob(datasetId, token, onProgress = () => {}) {
+    const created = await apiRequest(
+        `/api/analysis/datasets/${encodeURIComponent(datasetId)}/analysis`,
+        { method: "POST", token },
+    );
+    onProgress({ ...created, status: created.status || "queued", progress: created.progress || 0 });
+    const deadline = Date.now() + 15 * 60 * 1000;
+    while (Date.now() < deadline) {
+        const job = await apiRequest(`/api/jobs/${encodeURIComponent(created.id)}`, { token });
+        onProgress(job);
+        if (job.status === "failed") {
+            throw new Error(job.error || "Analysis failed.");
+        }
+        if (job.status === "done") {
+            const [analysis, issues] = await Promise.all([
+                apiRequest(`/api/analysis/datasets/${encodeURIComponent(datasetId)}/analysis`, { token }),
+                apiRequest(`/api/quality/datasets/${encodeURIComponent(datasetId)}/issues`, { token }),
+            ]);
+            if (!analysis) throw new Error("The job finished but no analysis result was saved.");
+            return { analysis, issues };
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 2000));
+    }
+    throw new Error("Analysis is taking longer than expected. You can check the dashboard again shortly.");
+}
+
+function JobProgress({ job }) {
+    if (!job || !["queued", "running"].includes(job.status)) return null;
+    const progressValue = Math.max(0, Math.min(100, Number(job.progress) || 0));
+    return (
+        <section className="analysis-progress-card" role="status" aria-live="polite">
+            <div className="analysis-progress-copy">
+                <span className="analysis-progress-icon" aria-hidden="true">…</span>
+                <div>
+                    <strong>{job.status === "queued" ? "Analysis queued" : "Analysis in progress"}</strong>
+                    <p>Your dataset is being processed. Results will appear here when it finishes.</p>
+                </div>
+            </div>
+            <span className="analysis-progress-value">{progressValue}%</span>
+            <div className="analysis-progress-track" role="progressbar" aria-label="Analysis progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={progressValue}>
+                <i style={{ width: `${progressValue}%` }} />
+            </div>
+        </section>
+    );
+}
 
 function DistributionChart({ column, chartType }) {
     const values = column?.top_values || [];
@@ -190,6 +236,7 @@ function FolderDashboard({ datasetIds, location }) {
     const [isLoading, setIsLoading] = useState(true);
     const [isGenerating, setIsGenerating] = useState(false);
     const [progress, setProgress] = useState("");
+    const [activeJob, setActiveJob] = useState(null);
     const [chartType, setChartType] = useState("bar");
     const [error, setError] = useState("");
 
@@ -199,7 +246,7 @@ function FolderDashboard({ datasetIds, location }) {
         async function loadFolderDashboard() {
             setIsLoading(true);
             try {
-                const token = window.localStorage.getItem("adp-access-token");
+                const token = getAccessToken();
                 const allDatasets = await apiRequest("/api/datasets", { token });
                 const ids = datasetKey.split(",").filter(Boolean);
                 const selectedDatasets = ids
@@ -255,25 +302,21 @@ function FolderDashboard({ datasetIds, location }) {
         setIsGenerating(true);
         setError("");
         setLoadErrors({});
-        const token = window.localStorage.getItem("adp-access-token");
+        setActiveJob(null);
+        const token = getAccessToken();
         let completed = 0;
         const failures = {};
 
         for (const [index, item] of datasets.entries()) {
             setProgress(`Analyzing ${item.name} (${index + 1} of ${datasets.length})…`);
             try {
-                const analysis = await apiRequest(
-                    `/api/analysis/datasets/${encodeURIComponent(item.id)}/analysis`,
-                    { method: "POST", token },
-                );
-                const issues = await apiRequest(
-                    `/api/quality/datasets/${encodeURIComponent(item.id)}/issues`,
-                    { token },
-                );
+                const { analysis, issues } = await runAnalysisJob(item.id, token, setActiveJob);
                 setAnalyses((current) => ({ ...current, [item.id]: analysis }));
                 setQualityIssues((current) => ({ ...current, [item.id]: issues }));
                 completed += 1;
+                setActiveJob(null);
             } catch (analysisError) {
+                setActiveJob(null);
                 failures[item.id] = analysisError.message || "Analysis failed.";
                 if (analysisError.status === 401) break;
             }
@@ -334,6 +377,7 @@ function FolderDashboard({ datasetIds, location }) {
                 {error && <p className="upload-message upload-error" role="alert">{error}</p>}
                 {isLoading && <p className="dashboard-layout-status" role="status">Loading folder datasets…</p>}
                 {progress && <p className="dashboard-layout-status" role="status">{progress}</p>}
+                <JobProgress job={activeJob} />
 
                 <section className="folder-preparation-note" aria-label="Folder analysis and preparation">
                     <h2>How your folder is prepared</h2>
@@ -455,6 +499,7 @@ function SingleDatasetDashboard() {
     const [error, setError] = useState("");
     const [refreshKey, setRefreshKey] = useState(0);
     const [analysisMessage, setAnalysisMessage] = useState("");
+    const [activeJob, setActiveJob] = useState(null);
     const [isWorkspaceOpen, setIsWorkspaceOpen] = useState(true);
     const [isDownloadOpen, setIsDownloadOpen] = useState(false);
     const [isExportingSummary, setIsExportingSummary] = useState(false);
@@ -468,7 +513,7 @@ function SingleDatasetDashboard() {
             setIsLoading(true);
             setError("");
             try {
-                const token = window.localStorage.getItem("adp-access-token");
+                const token = getAccessToken();
                 const [result, reportRows, settings, exportRows] = await Promise.all([
                     apiRequest("/api/datasets", { token }),
                     apiRequest("/api/reports", { token }),
@@ -527,7 +572,7 @@ function SingleDatasetDashboard() {
             setLayoutDraft(null);
             setAnalysisMessage("");
             try {
-                const token = window.localStorage.getItem("adp-access-token");
+                const token = getAccessToken();
                 const [result, latestAnalysis, savedLayout] = await Promise.all([
                     apiRequest(
                         `/api/dashboard/datasets/${encodeURIComponent(datasetFilter)}/dashboard`,
@@ -673,13 +718,9 @@ function SingleDatasetDashboard() {
 
     const downloadDashboardExport = async (savedExport) => {
         setDownloadMessage("");
-        const response = await fetch(
-            `${API_BASE_URL}/api/dashboard/exports/${encodeURIComponent(savedExport.id)}/download`,
-            {
-                headers: {
-                    Authorization: `Bearer ${window.localStorage.getItem("adp-access-token")}`,
-                },
-            },
+        const response = await authenticatedFetch(
+            `/api/dashboard/exports/${encodeURIComponent(savedExport.id)}/download`,
+            { token: getAccessToken() },
         );
         if (!response.ok) {
             const result = await response.json().catch(() => ({}));
@@ -704,7 +745,7 @@ function SingleDatasetDashboard() {
                 `/api/dashboard/datasets/${encodeURIComponent(datasetFilter)}/layout`,
                 {
                     method: "PUT",
-                    token: window.localStorage.getItem("adp-access-token"),
+                    token: getAccessToken(),
                     body: JSON.stringify(layoutToSave),
                 },
             );
@@ -744,7 +785,7 @@ function SingleDatasetDashboard() {
         try {
             const savedExport = await apiRequest("/api/dashboard/exports/summary", {
                 method: "POST",
-                token: window.localStorage.getItem("adp-access-token"),
+                token: getAccessToken(),
                 body: JSON.stringify({
                     dataset_id: datasetFilter === "all" ? null : Number(datasetFilter),
                     time_range: timeRange,
@@ -766,7 +807,7 @@ function SingleDatasetDashboard() {
         try {
             await apiRequest(`/api/dashboard/exports/${encodeURIComponent(exportId)}`, {
                 method: "DELETE",
-                token: window.localStorage.getItem("adp-access-token"),
+                token: getAccessToken(),
             });
             setDashboardExports((current) => current.filter((item) => item.id !== exportId));
             setExportPendingDelete(null);
@@ -794,22 +835,17 @@ function SingleDatasetDashboard() {
         setIsAnalyzing(true);
         setError("");
         setAnalysisMessage("");
+        setActiveJob(null);
         try {
-            const token = window.localStorage.getItem("adp-access-token");
-            const result = await apiRequest(
-                `/api/analysis/datasets/${encodeURIComponent(datasetFilter)}/analysis`,
-                { method: "POST", token },
-            );
-            const issues = await apiRequest(
-                `/api/quality/datasets/${encodeURIComponent(datasetFilter)}/issues`,
-                { token },
-            );
+            const token = getAccessToken();
+            const { analysis: result, issues } = await runAnalysisJob(datasetFilter, token, setActiveJob);
             setAnalysis(result);
             setQualityIssues(issues);
         } catch (analysisError) {
             setError(analysisError.message || "The dataset could not be analyzed.");
         } finally {
             setIsAnalyzing(false);
+            setActiveJob(null);
         }
     };
 
@@ -896,7 +932,8 @@ function SingleDatasetDashboard() {
                         {location.state.uploadFailures?.map((failure, index) => <p key={`${failure}-${index}`}>{failure}</p>)}
                     </div></div>
                 </section>}
-                {analysisMessage && <section className="analysis-progress-card" role="status"><div className="analysis-progress-copy"><div><strong>Analysis not started</strong><p>{analysisMessage}</p></div></div></section>}
+                <JobProgress job={activeJob} />
+                {analysisMessage && <section className="analysis-progress-card" role="status"><div className="analysis-progress-copy"><div><strong>Analysis</strong><p>{analysisMessage}</p></div></div></section>}
                 {layoutMessage && <p className="dashboard-layout-status" role="status">{layoutMessage}</p>}
                 {isEditingDashboard && layoutDraft && <section className="dashboard-editor" aria-label="Customize dashboard">
                     <div className="dashboard-editor-heading"><div><h2>Customize dashboard</h2><p>Choose a title, charts, and columns. Changes are saved to your account.</p></div></div>
@@ -964,6 +1001,8 @@ function SingleDatasetDashboard() {
                     </div>
                 </section>}
                 <section className="metric-grid" aria-label="Workspace summary">{selectedMetrics.map((metric) => <article className={`metric-card metric-${metric.tone}`} key={metric.label}><div className="metric-card-head" /><p>{metric.label}</p><strong>{metric.value}</strong><small>{metric.note}</small></article>)}</section>
+
+                {analysis?.results?.statistics_are_sampled && <p className="analysis-sample-note" role="note">Detailed statistics, category counts, and outlier estimates use a random sample of {formatValue(analysis.results.sampled_row_count)} from {formatValue(analysis.results.row_count)} rows. Row count, missing values, and duplicate rows are counted across the full dataset.</p>}
 
                 {analysis ? (
                     <div className="workspace-content-grid dataset-dashboard-grid">

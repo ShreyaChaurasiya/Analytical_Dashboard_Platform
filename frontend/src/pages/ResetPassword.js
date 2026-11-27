@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { apiRequest } from "../api/client";
+import { getAccessToken, apiRequest } from "../api/client";
 
 function isStrongPassword(password) {
     return password.length >= 8
@@ -30,7 +30,7 @@ function ResetPassword() {
             return;
         }
 
-        const token = window.localStorage.getItem("adp-access-token");
+        const token = getAccessToken();
         if (!token) {
             navigate("/login", { replace: true });
             return;

@@ -1,8 +1,11 @@
-from fastapi import Depends, FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import text
+import logging
+import time
+from uuid import uuid4
 
-from app.api.deps import get_current_user
+from fastapi import Depends, FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api.deps import require_role
 from app.api.routes.auth import router as auth_router
 from app.api.routes.datasets import router as datasets_router
 from app.api.routes.dashboard import router as dashboard_router
@@ -10,20 +13,12 @@ from app.api.routes.analysis import router as analysis_router
 from app.api.routes.quality import router as quality_router
 from app.api.routes.reports import router as reports_router
 from app.api.routes.settings import router as settings_router
+from app.api.routes.jobs import router as jobs_router
 from app.core.config import settings
-from app.db.session import Base, engine
-from app.models.audit import AuditLog  # noqa: F401 - registers the table model
-from app.models.analysis import Analysis  # noqa: F401 - registers the table model
-from app.models.dataset import Dataset  # noqa: F401 - registers the table model
-from app.models.dataset_version import DatasetVersion  # noqa: F401 - registers the table model
-from app.models.dashboard_export import DashboardExport  # noqa: F401 - registers the table model
-from app.models.email_change_challenge import EmailChangeChallenge  # noqa: F401 - registers the table model
-from app.models.login_challenge import LoginChallenge # noqa: F401 - registers the table model
-from app.models.password_reset_challenge import PasswordResetChallenge # noqa: F401 - registers the table model
-from app.models.quality_issue import QualityIssue  # noqa: F401 - registers the table model
-from app.models.report import Report  # noqa: F401 - registers the table model
-from app.models.user import User # noqa: F401 - registers the table model
+from app.core.observability import configure_logging, request_id_context
 
+configure_logging()
+logger = logging.getLogger("adp.http")
 app = FastAPI(title=settings.app_name)
 
 app.add_middleware(
@@ -35,46 +30,36 @@ app.add_middleware(
 )
 
 
-@app.on_event("startup")
-def create_database_tables() -> None:
-    Base.metadata.create_all(bind=engine)
-    # Keep the local development database compatible when new registration
-    # fields are added without requiring a destructive database reset.
-    with engine.begin() as connection:
-        connection.execute(
-            text(
-                "ALTER TABLE users "
-                "ADD COLUMN IF NOT EXISTS must_reset_password BOOLEAN NOT NULL DEFAULT TRUE"
-            )
+@app.middleware("http")
+async def structured_request_log(request: Request, call_next):
+    request_id = uuid4().hex
+    context_token = request_id_context.set(request_id)
+    start_time = time.perf_counter()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        response.headers["X-Request-ID"] = request_id
+        return response
+    except Exception:
+        logger.exception(
+            "Unhandled request error",
+            extra={"method": request.method, "path": request.url.path, "status_code": 500},
         )
-        connection.execute(
-            text(
-                "ALTER TABLE users "
-                "ADD COLUMN IF NOT EXISTS temporary_password_expires_at TIMESTAMPTZ"
-            )
+        raise
+    finally:
+        logger.info(
+            "HTTP request completed",
+            extra={
+                "method": request.method,
+                "path": request.url.path,
+                "status_code": status_code,
+                "duration_ms": round((time.perf_counter() - start_time) * 1000, 2),
+            },
         )
-        connection.execute(
-            text(
-                "ALTER TABLE datasets "
-                "ADD COLUMN IF NOT EXISTS owner_id INTEGER "
-                "REFERENCES users(id) ON DELETE CASCADE"
-            )
-        )
-        connection.execute(
-            text("CREATE INDEX IF NOT EXISTS ix_datasets_owner_id ON datasets(owner_id)")
-        )
-        connection.execute(
-            text(
-                "ALTER TABLE dataset_versions "
-                "ADD COLUMN IF NOT EXISTS missing_cells INTEGER"
-            )
-        )
-        connection.execute(
-            text(
-                "ALTER TABLE users "
-                "ADD COLUMN IF NOT EXISTS preferences JSON NOT NULL DEFAULT '{}'"
-            )
-        )
+        request_id_context.reset(context_token)
+
+
 @app.get("/api/Check_Status")
 def Health():
     return {"status": "ok"}
@@ -88,30 +73,35 @@ app.include_router(auth_router, prefix="/api/auth")
 app.include_router(
     datasets_router,
     prefix="/api/datasets",
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(require_role("admin", "analyst"))],
 )
 app.include_router(
     dashboard_router,
     prefix="/api/dashboard",
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(require_role("admin", "analyst"))],
 )
 app.include_router(
     analysis_router,
     prefix="/api/analysis",
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(require_role("admin", "analyst"))],
+)
+app.include_router(
+    jobs_router,
+    prefix="/api",
+    dependencies=[Depends(require_role("admin", "analyst"))],
 )
 app.include_router(
     quality_router,
     prefix="/api/quality",
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(require_role("admin", "analyst"))],
 )
 app.include_router(
     reports_router,
     prefix="/api/reports",
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(require_role("admin", "analyst"))],
 )
 app.include_router(
     settings_router,
     prefix="/api/settings",
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(require_role("admin", "analyst"))],
 )

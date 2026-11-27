@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { apiRequest } from "../api/client";
+import { getAccessToken, apiRequest } from "../api/client";
 import "./Home.css";
 
 const rainfall = [
@@ -216,7 +216,7 @@ function Home() {
     useEffect(() => {
         let token = null;
         try {
-            token = window.localStorage.getItem("adp-access-token");
+            token = getAccessToken();
         } catch {
             token = null;
         }

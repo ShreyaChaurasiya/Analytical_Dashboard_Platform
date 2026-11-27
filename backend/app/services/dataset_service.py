@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.models.dataset import Dataset
 from app.models.dataset_version import DatasetVersion
 from app.schemas.dataset import DatasetDashboard, DatasetSummary
-from app.services.storage_service import get_dataset_file_path
+from app.services.storage_service import dataset_file_exists, read_dataset_file
 from app.services.validation_service import parse_delimited_file
 
 MAX_INLINE_PREVIEW_SIZE = 10 * 1024 * 1024
@@ -56,15 +56,14 @@ def dataset_dashboard(dataset: Dataset) -> DatasetDashboard:
             detail="This dataset has no uploaded file version.",
         )
     try:
-        file_path = get_dataset_file_path(version.file_path)
-        if not file_path.is_file():
+        if not dataset_file_exists(version.file_path):
             raise OSError("The stored dataset file does not exist.")
         preview = (
-            parse_delimited_file(file_path.read_bytes(), dataset.file_type or "")
-            if file_path.stat().st_size <= MAX_INLINE_PREVIEW_SIZE
+            parse_delimited_file(read_dataset_file(version.file_path), dataset.file_type or "")
+            if dataset.file_size is not None and dataset.file_size <= MAX_INLINE_PREVIEW_SIZE
             else None
         )
-    except (OSError, ValueError) as error:
+    except Exception as error:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="The stored dataset file is unavailable or invalid.",

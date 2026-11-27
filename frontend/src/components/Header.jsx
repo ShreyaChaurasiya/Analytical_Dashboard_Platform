@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { apiRequest } from "../api/client";
+import { getAccessToken, apiRequest, signOut } from "../api/client";
 
 const sampleCsv = [
     "Month,Observed rainfall (mm),Normal rainfall (mm),Departure from normal (%)",
@@ -25,7 +25,7 @@ function Header({ variant = "app" }) {
     const navigate = useNavigate();
     const [isDownloadOpen, setIsDownloadOpen] = useState(false);
     const [isAuthenticated, setIsAuthenticated] = useState(() => {
-        try { return Boolean(window.localStorage.getItem("adp-access-token")); }
+        try { return Boolean(window.localStorage.getItem("adp-authenticated")); }
         catch { return false; }
     });
     const [settingsError, setSettingsError] = useState("");
@@ -71,7 +71,7 @@ function Header({ variant = "app" }) {
         const refreshSettings = (event) => applySettings(event.detail);
         window.addEventListener("adp-settings-changed", refreshSettings);
 
-        const token = window.localStorage.getItem("adp-access-token");
+        const token = getAccessToken();
         if (token) {
             apiRequest("/api/settings", { token })
                 .then((settings) => {
@@ -92,7 +92,7 @@ function Header({ variant = "app" }) {
 
     useEffect(() => {
         const refreshAuthState = () => {
-            try { setIsAuthenticated(Boolean(window.localStorage.getItem("adp-access-token"))); }
+            try { setIsAuthenticated(Boolean(window.localStorage.getItem("adp-authenticated"))); }
             catch { setIsAuthenticated(false); }
         };
         window.addEventListener("storage", refreshAuthState);
@@ -105,7 +105,7 @@ function Header({ variant = "app" }) {
 
     const saveDisplaySetting = async (field, value) => {
         setSettingsError("");
-        const token = window.localStorage.getItem("adp-access-token");
+        const token = getAccessToken();
         if (!token) {
             if (field === "text_size") setTextSize(value);
             else if (field === "theme") setDarkMode(value === "dark");
@@ -134,13 +134,8 @@ function Header({ variant = "app" }) {
         setIsDownloadOpen(false);
     };
 
-    const handleLogout = () => {
-        try {
-            window.localStorage.removeItem("adp-authenticated");
-            window.localStorage.removeItem("adp-access-token");
-        }
-        catch { /* Continue to the login page if storage is unavailable. */ }
-        window.dispatchEvent(new Event("adp-auth-changed"));
+    const handleLogout = async () => {
+        await signOut();
         closeMenus();
         navigate("/login", { replace: true });
     };

@@ -1,7 +1,7 @@
 import asyncio
 import logging
 
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
@@ -26,6 +26,7 @@ from app.services.storage_service import (
     save_dataset_file_stream,
     DatasetUploadTooLargeError,
 )
+from app.services.audit_service import record_audit_event
 from app.services.validation_service import (
     SUPPORTED_FILE_TYPES,
     DatasetPreview,
@@ -103,6 +104,7 @@ async def preview_dataset(
     status_code=status.HTTP_201_CREATED,
 )
 async def upload_dataset(
+    request: Request,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -135,7 +137,7 @@ async def upload_dataset(
     dataset = Dataset(
         name=original_filename,
         original_filename=original_filename,
-        file_path=str(stored_path),
+        file_path=stored_path,
         file_type=file_type,
         file_size=file_size,
         owner_id=current_user.id,
@@ -143,7 +145,7 @@ async def upload_dataset(
     )
     version = DatasetVersion(
         version_number=1,
-        file_path=str(stored_path),
+        file_path=stored_path,
         row_count=None,
         column_count=None,
         missing_cells=None,
@@ -154,6 +156,15 @@ async def upload_dataset(
     try:
         db.flush()
         db.refresh(dataset)
+        record_audit_event(
+            db,
+            action="dataset.upload",
+            resource_type="dataset",
+            actor_user_id=current_user.id,
+            resource_id=dataset.id,
+            ip=request.client.host if request.client else None,
+            details={"file_type": file_type, "file_size": file_size},
+        )
         response = DatasetDashboard(
             id=dataset.id,
             name=dataset.name,
@@ -173,8 +184,8 @@ async def upload_dataset(
     except SQLAlchemyError as error:
         db.rollback()
         try:
-            stored_path.unlink(missing_ok=True)
-        except OSError:
+            delete_dataset_file(stored_path)
+        except Exception:
             logger.exception("Could not remove uploaded file after database failure.")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -211,6 +222,7 @@ def get_dataset(
 @router.delete("/{dataset_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_dataset(
     dataset_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Response:
@@ -234,6 +246,15 @@ def delete_dataset(
     if preferences.get("dashboard_default_dataset_id") == dataset.id:
         updated_preferences["dashboard_default_dataset_id"] = None
     current_user.preferences = updated_preferences
+    record_audit_event(
+        db,
+        action="dataset.delete",
+        resource_type="dataset",
+        actor_user_id=current_user.id,
+        resource_id=dataset.id,
+        ip=request.client.host if request.client else None,
+        details={"file_count": len(file_paths)},
+    )
     db.delete(dataset)
     for export in dashboard_exports:
         db.delete(export)
@@ -255,7 +276,7 @@ def delete_dataset(
         for file_path in file_paths_to_delete:
             try:
                 delete_file(file_path)
-            except (OSError, ValueError) as error:
+            except Exception as error:
                 cleanup_errors.append(error)
                 logger.exception("Could not remove a stored file while deleting dataset %s.", dataset_id)
     if cleanup_errors:

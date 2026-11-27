@@ -1,5 +1,7 @@
 """Shared FastAPI dependencies."""
 
+from collections.abc import Callable
+
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
@@ -32,6 +34,23 @@ def get_user_for_password_change(
     return _get_authenticated_user(credentials, db)
 
 
+def require_role(*allowed_roles: str) -> Callable:
+    """Build a dependency that accepts only the listed persisted account roles."""
+    roles = frozenset(role.casefold() for role in allowed_roles)
+    if not roles or not roles <= {"admin", "analyst"}:
+        raise ValueError("Role dependencies must use admin and/or analyst.")
+
+    def role_dependency(user: User = Depends(get_current_user)) -> User:
+        if user.role.casefold() not in roles:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your account does not have permission to perform this action.",
+            )
+        return user
+
+    return role_dependency
+
+
 def _get_authenticated_user(
     credentials: HTTPAuthorizationCredentials | None,
     db: Session,
@@ -61,4 +80,4 @@ def _get_authenticated_user(
     return user
 
 
-__all__ = ["get_current_user", "get_user_for_password_change", "get_db"]
+__all__ = ["get_current_user", "get_user_for_password_change", "require_role", "get_db"]

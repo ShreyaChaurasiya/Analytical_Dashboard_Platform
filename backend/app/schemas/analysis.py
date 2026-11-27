@@ -22,6 +22,8 @@ class AnalysisResults(BaseModel):
     duplicate_rows: int
     columns: list[AnalysisColumn]
     correlations: dict[str, dict[str, float | None]]
+    statistics_are_sampled: bool = False
+    sampled_row_count: int = 0
 
 
 class AnalysisResponse(BaseModel):
