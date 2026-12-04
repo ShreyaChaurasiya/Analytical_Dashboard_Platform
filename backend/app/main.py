@@ -63,6 +63,15 @@ def create_database_tables() -> None:
             text("CREATE INDEX IF NOT EXISTS ix_datasets_owner_id ON datasets(owner_id)")
         )
         connection.execute(
+            text("ALTER TABLE datasets ADD COLUMN IF NOT EXISTS folder_id VARCHAR(80)")
+        )
+        connection.execute(
+            text("ALTER TABLE datasets ADD COLUMN IF NOT EXISTS folder_name VARCHAR(255)")
+        )
+        connection.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_datasets_folder_id ON datasets(folder_id)")
+        )
+        connection.execute(
             text(
                 "ALTER TABLE dataset_versions "
                 "ADD COLUMN IF NOT EXISTS missing_cells INTEGER"

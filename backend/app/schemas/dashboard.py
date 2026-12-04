@@ -23,7 +23,10 @@ class DashboardLayoutUpdate(BaseModel):
     visible_widgets: list[DashboardWidget] = Field(min_length=1, max_length=6)
     category_column: str | None = Field(default=None, max_length=255)
     numeric_column: str | None = Field(default=None, max_length=255)
+    series_column: str | None = Field(default=None, max_length=255)
     distribution_chart: Literal["bar", "column", "pie", "donut"] = "bar"
+    stacked_chart: Literal["none", "bar", "area"] = "none"
+    aggregation: Literal["sum", "average", "count", "min", "max"] = "sum"
 
     @field_validator("title")
     @classmethod
@@ -56,3 +59,24 @@ class DashboardExportSummary(BaseModel):
     id: int
     file_name: str
     created_at: datetime
+
+
+class DashboardTemplateCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    description: str = Field(default="", max_length=255)
+    theme: Literal["light", "dark", "teal", "executive"] = "light"
+    layout: DashboardLayoutUpdate
+
+    @field_validator("name")
+    @classmethod
+    def reject_blank_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("The template name cannot be blank.")
+        return value
+
+
+class DashboardTemplate(DashboardTemplateCreate):
+    id: str
+    created_at: datetime
+    updated_at: datetime

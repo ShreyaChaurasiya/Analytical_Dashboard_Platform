@@ -126,6 +126,7 @@ test("shows a PDF in the report preview without triggering a download", async ()
 
     expect(await screen.findByTitle("PDF report preview for Monthly data")).toHaveAttribute("src", "blob:report-preview");
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1]).toEqual({ headers: { Authorization: "Bearer test-token" } });
     expect(screen.getByRole("button", { name: "Download report" })).toBeInTheDocument();
 
     unmount();

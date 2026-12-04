@@ -9,6 +9,7 @@ const SUPPORTED_EXTENSIONS = [
     "dbf", "geojson", "sqlite", "sqlite3", "db", "ndjson",
 ];
 const ACCEPTED_FILES = SUPPORTED_EXTENSIONS.map((extension) => `.${extension}`).join(",");
+const fileFolderMetadata = new WeakMap();
 
 function getFileKey(file) {
     return file.webkitRelativePath || `${file.name} (${file.size} bytes, ${file.lastModified})`;
@@ -24,9 +25,17 @@ function Upload() {
     const [error, setError] = useState("");
     const [selectionNotice, setSelectionNotice] = useState("");
     const [isSaving, setIsSaving] = useState(false);
+    const [selectionMode, setSelectionMode] = useState("files");
 
-    const addFiles = (selectedFiles) => {
+    const createFolderId = () => `folder-${window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`}`;
+
+    const addFiles = (selectedFiles, mode = "files") => {
         setError("");
+        const selectedFolderId = mode === "folder" ? createFolderId() : null;
+        const selectedFolderName = mode === "folder"
+            ? Array.from(selectedFiles).find((file) => file.webkitRelativePath)?.webkitRelativePath.split("/")[0] || "Uploaded folder"
+            : null;
+        if (mode === "folder") setSelectionMode("folder");
         const addedFiles = [];
         const skippedFiles = [];
         const existingKeys = new Set(files.map(getFileKey));
@@ -44,6 +53,9 @@ function Upload() {
             } else if (!existingKeys.has(getFileKey(selectedFile))) {
                 addedFiles.push(selectedFile);
                 existingKeys.add(getFileKey(selectedFile));
+                if (selectedFolderId) {
+                    fileFolderMetadata.set(selectedFile, { id: selectedFolderId, name: selectedFolderName });
+                }
             }
         });
 
@@ -72,18 +84,25 @@ function Upload() {
         setError("");
         setIsSaving(true);
         const uploaded = [];
+        const uploadedItems = [];
         const failures = [];
 
         for (const selectedFile of files) {
             try {
                 const formData = new FormData();
                 formData.append("file", selectedFile);
+                const folderMetadata = fileFolderMetadata.get(selectedFile);
+                if (folderMetadata) {
+                    formData.append("folder_id", folderMetadata.id);
+                    formData.append("folder_name", folderMetadata.name);
+                }
                 const dataset = await apiRequest("/api/datasets/upload", {
                     method: "POST",
                     body: formData,
                     token: window.localStorage.getItem("adp-access-token"),
                 });
                 uploaded.push(dataset);
+                uploadedItems.push({ dataset, file: selectedFile });
             } catch (uploadError) {
                 failures.push(`${selectedFile.name}: upload failed (${uploadError.message}).`);
                 if (uploadError.status === 401) break;
@@ -97,11 +116,31 @@ function Upload() {
         }
 
         const datasetIds = uploaded.map((dataset) => dataset.id);
-        navigate(`/dashboard?datasets=${datasetIds.join(",")}`, {
+        const storedFolderGroups = JSON.parse(window.localStorage.getItem("adp-folder-groups") || "[]");
+        const uploadedFolderGroups = new Map();
+        uploadedItems.forEach(({ dataset, file }) => {
+            const folderMetadata = fileFolderMetadata.get(file);
+            if (!folderMetadata) return;
+            const group = uploadedFolderGroups.get(folderMetadata.id) || {
+                id: folderMetadata.id,
+                name: folderMetadata.name,
+                dataset_ids: [],
+            };
+            group.dataset_ids.push(dataset.id);
+            uploadedFolderGroups.set(folderMetadata.id, group);
+        });
+        window.localStorage.setItem(
+            "adp-folder-groups",
+            JSON.stringify([
+                ...storedFolderGroups.filter((group) => !uploadedFolderGroups.has(group.id)),
+                ...uploadedFolderGroups.values(),
+            ]),
+        );
+        navigate(`/dashboard?datasets=${datasetIds.join(",")}${selectionMode === "folder" ? "&folder=1" : ""}`, {
             state: {
                 datasetId: uploaded[0].id,
                 datasetIds,
-                uploadSummary: `${uploaded.length} of ${files.length} files uploaded. Generate one folder dashboard to analyze all uploaded files together. Each file stays in its own section so unrelated tables are not mixed.`,
+                uploadSummary: `${uploaded.length} of ${files.length} files uploaded. Generate one folder dashboard to analyze all uploaded files together. Your dashboard is being generated automatically, with each file kept in its own section so unrelated tables are not mixed.`,
                 uploadFailures: failures,
             },
         });
@@ -129,7 +168,7 @@ function Upload() {
                         multiple
                         disabled={isSaving}
                         onChange={(event) => {
-                            addFiles(event.target.files);
+                            addFiles(event.target.files, "files");
                             event.target.value = "";
                         }}
                     />
@@ -145,7 +184,7 @@ function Upload() {
                         webkitdirectory=""
                         disabled={isSaving}
                         onChange={(event) => {
-                            addFiles(event.target.files);
+                            addFiles(event.target.files, "folder");
                             event.target.value = "";
                         }}
                     />

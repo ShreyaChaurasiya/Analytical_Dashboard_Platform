@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { apiRequest } from "../api/client";
+import Captcha from "../components/Captcha";
 
 const initialForm = {
     accountType: "",
@@ -21,6 +22,8 @@ function Registration() {
     const [error, setError] = useState("");
     const [submitted, setSubmitted] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [captchaToken, setCaptchaToken] = useState("");
+    const [captchaCode, setCaptchaCode] = useState("");
 
     useEffect(() => {
         if (!submitted) return undefined;
@@ -50,6 +53,8 @@ function Registration() {
             address: form.address.trim() || null,
             identityType: form.identityType || null,
             identityNumber: form.identityNumber.trim() || null,
+            captcha_token: captchaToken,
+            captcha_code: captchaCode,
         };
 
         try {
@@ -158,6 +163,8 @@ function Registration() {
                         </div>
                         <p className="registration-privacy-note">Do not enter government ID numbers or upload identity documents here.</p>
                     </details>
+
+                    <Captcha code={captchaCode} onCodeChange={setCaptchaCode} onTokenChange={setCaptchaToken} />
 
                     <p className="registration-account-note">Your username and temporary password will be emailed after registration. Sign in with those details, verify the email OTP, then change the temporary password before opening the dashboard.</p>
                     {error && <p className="registration-error" role="alert">{error}</p>}

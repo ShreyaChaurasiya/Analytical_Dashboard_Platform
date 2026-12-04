@@ -1,6 +1,7 @@
 import csv
 import io
 import logging
+import uuid
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
@@ -22,6 +23,8 @@ from app.schemas.dashboard import (
     DashboardExportSummary,
     DashboardLayout,
     DashboardLayoutUpdate,
+    DashboardTemplate,
+    DashboardTemplateCreate,
 )
 from app.schemas.dataset import DatasetDashboard
 from app.services.dataset_service import dataset_dashboard, dataset_summary, get_owned_dataset
@@ -61,7 +64,10 @@ def _default_dashboard_layout(dataset: Dataset) -> dict:
         ],
         "category_column": None,
         "numeric_column": None,
+        "series_column": None,
         "distribution_chart": "bar",
+        "stacked_chart": "none",
+        "aggregation": "sum",
     }
 
 
@@ -116,6 +122,10 @@ def update_dashboard_layout(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Choose a numeric column for the numeric profile.",
         )
+    if update.series_column and column_types.get(update.series_column) not in {"categorical", "boolean"}:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Choose a categorical or boolean column for the chart series.")
+    if update.stacked_chart != "none" and (not update.category_column or not update.series_column or not update.numeric_column):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="A stacked chart needs a category, series, and numeric measure.")
 
     preferences = dict(current_user.preferences or {})
     saved_layouts = preferences.get("dashboard_layouts", {})
@@ -135,6 +145,37 @@ def update_dashboard_layout(
             detail="The dashboard layout could not be saved.",
         ) from error
     return DashboardLayout.model_validate(layout)
+
+
+@router.get("/templates", response_model=list[DashboardTemplate])
+def list_dashboard_templates(current_user: User = Depends(get_current_user)) -> list[DashboardTemplate]:
+    templates = (current_user.preferences or {}).get("dashboard_templates", [])
+    return [DashboardTemplate.model_validate(item) for item in templates if isinstance(item, dict)]
+
+
+@router.post("/templates", response_model=DashboardTemplate, status_code=status.HTTP_201_CREATED)
+def create_dashboard_template(payload: DashboardTemplateCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)) -> DashboardTemplate:
+    preferences = dict(current_user.preferences or {})
+    templates = list(preferences.get("dashboard_templates", []))
+    now = datetime.now(timezone.utc)
+    template = DashboardTemplate(id=uuid.uuid4().hex, created_at=now, updated_at=now, **payload.model_dump())
+    templates.append(template.model_dump(mode="json"))
+    preferences["dashboard_templates"] = templates
+    current_user.preferences = preferences
+    db.commit()
+    return template
+
+
+@router.delete("/templates/{template_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_dashboard_template(template_id: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)) -> Response:
+    preferences = dict(current_user.preferences or {})
+    templates = [item for item in preferences.get("dashboard_templates", []) if item.get("id") != template_id]
+    if len(templates) == len(preferences.get("dashboard_templates", [])):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dashboard template not found.")
+    preferences["dashboard_templates"] = templates
+    current_user.preferences = preferences
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 def _csv_value(value: str) -> str:

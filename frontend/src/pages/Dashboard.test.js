@@ -96,9 +96,9 @@ test("builds charts and insights from a selected dataset analysis", async () => 
     expect(screen.getByRole("img", { name: "Bar chart showing the most common values in region" })).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Numeric summary statistics for revenue" })).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Histogram showing the frequency distribution of revenue" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Numeric relationships" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Missing values by column" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Column overview" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Relationships between measures" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Data completeness" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Dataset fields" })).toBeInTheDocument();
     expect(screen.getByText(/3 rows · 2 columns/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Customize dashboard" }));

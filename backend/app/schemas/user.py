@@ -30,6 +30,8 @@ class RegistrationCreate(BaseModel):
     address: str | None = Field(default=None, max_length=500)
     identity_type: str | None = Field(default=None, alias="identityType", max_length=40)
     identity_number: str | None = Field(default=None, alias="identityNumber", max_length=80)
+    captcha_token: str = Field(min_length=20, max_length=2000)
+    captcha_code: str = Field(min_length=1, max_length=10)
 
     @field_validator("full_name", "phone", mode="before")
     @classmethod
@@ -66,6 +68,8 @@ class LoginRequest(BaseModel):
 
     username: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=8, max_length=128)
+    captcha_token: str = Field(min_length=20, max_length=2000)
+    captcha_code: str = Field(min_length=1, max_length=10)
 
     @field_validator("username", mode="before")
     @classmethod
@@ -103,10 +107,23 @@ class LoginOtpResendResponse(BaseModel):
 
 class LoginOtpVerifyResponse(BaseModel):
     access_token: str
+    refresh_token: str
     token_type: str = "bearer"
     username: str
     password_reset_required: bool
     message: str
+
+
+class RefreshTokenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    refresh_token: str = Field(min_length=20)
+
+
+class RefreshTokenResponse(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
 
 
 class PasswordChangeRequest(BaseModel):
@@ -129,6 +146,14 @@ class PasswordResetRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     email: EmailStr
+    captcha_token: str = Field(min_length=20, max_length=2000)
+    captcha_code: str = Field(min_length=1, max_length=10)
+
+
+class CaptchaResponse(BaseModel):
+    captcha_token: str
+    image: str
+    expires_in: int
 
 
 class PasswordResetStartResponse(BaseModel):

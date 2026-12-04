@@ -537,13 +537,10 @@ test("uses the saved Home example and exposes main settings from Home", async ()
   );
 
   expect(await screen.findByText("Data example · Consumer prices")).toBeInTheDocument();
-  const mainNavigation = screen.getByRole("navigation", { name: "Main navigation" });
+  const header = screen.getByRole("banner");
+  const mainNavigation = within(header).getByRole("navigation", { name: "Main navigation" });
   ["Home", "Dashboard", "About", "Help", "Settings"].forEach((label) => {
     expect(within(mainNavigation).getByRole("link", { name: label })).toBeInTheDocument();
-  });
-  const header = screen.getByRole("banner");
-  ["Dashboard", "About", "Help", "Settings"].forEach((label) => {
-    expect(within(header).queryByRole("link", { name: label })).not.toBeInTheDocument();
   });
   window.localStorage.clear();
 });

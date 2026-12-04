@@ -15,6 +15,17 @@ def _numeric_values(series: pd.Series) -> pd.Series:
     return pd.to_numeric(values, errors="coerce")
 
 
+def _looks_like_identifier_name(name: str) -> bool:
+    lowered = str(name).strip().casefold()
+    return (
+        not lowered
+        or lowered.isdigit()
+        or lowered.startswith("unnamed:")
+        or any(term in lowered.split("_") for term in ("id", "uuid", "guid", "hash", "key", "identifier", "code"))
+        or lowered.endswith(("id", "uuid", "guid", "hash", "key", "identifier", "code"))
+    )
+
+
 def _column_type(series: pd.Series) -> tuple[str, pd.Series | None]:
     values = series.loc[~_missing_mask(series)]
     if values.empty:
@@ -38,6 +49,7 @@ def _column_type(series: pd.Series) -> tuple[str, pd.Series | None]:
 def analyze_dataframe(data: pd.DataFrame) -> dict:
     columns = []
     numeric_data: dict[str, pd.Series] = {}
+    datetime_data: dict[str, pd.Series] = {}
     missing_cells = 0
 
     for column in data.columns:
@@ -47,6 +59,11 @@ def analyze_dataframe(data: pd.DataFrame) -> dict:
         missing_cells += missing_count
         non_missing = series.loc[~missing_mask]
         inferred_type, numeric = _column_type(series)
+
+        if inferred_type == "datetime":
+            datetime_data[str(column)] = pd.to_datetime(
+                series, errors="coerce", format="mixed", utc=True
+            )
 
         statistics = None
         histogram = None
@@ -67,6 +84,7 @@ def analyze_dataframe(data: pd.DataFrame) -> dict:
                 "median": round(float(numeric.median()), 4),
                 "minimum": float(numeric.min()),
                 "maximum": float(numeric.max()),
+                "sum": round(float(numeric.sum()), 4),
             }
             standard_deviation = numeric.std()
             if pd.notna(standard_deviation):
@@ -94,7 +112,8 @@ def analyze_dataframe(data: pd.DataFrame) -> dict:
             }
         )
 
-    correlation_columns = list(numeric_data)[:20]
+    visual_numeric_columns = [name for name in numeric_data if not _looks_like_identifier_name(name)]
+    correlation_columns = visual_numeric_columns[:20]
     correlations: dict[str, dict[str, float | None]] = {}
     if len(correlation_columns) > 1:
         numeric_frame = pd.DataFrame(
@@ -111,6 +130,84 @@ def analyze_dataframe(data: pd.DataFrame) -> dict:
             for column in correlation_columns
         }
 
+    date_column = next(iter(datetime_data), None)
+    measure_column = None
+    if numeric_data:
+        measure_column = next(
+            (
+                name for name in visual_numeric_columns
+                if any(term in name.casefold() for term in (
+                    "revenue", "sales", "amount", "total", "value", "price", "cost", "profit"
+                ))
+            ),
+            (visual_numeric_columns[0] if visual_numeric_columns else None),
+        )
+
+    trend = []
+    if date_column and measure_column:
+        trend_frame = pd.DataFrame(
+            {
+                "date": datetime_data[date_column],
+                "value": numeric_data[measure_column],
+            }
+        ).dropna()
+        if not trend_frame.empty:
+            span_days = (trend_frame["date"].max() - trend_frame["date"].min()).days
+            frequency = "MS" if span_days > 120 else "D"
+            grouped = (
+                trend_frame.set_index("date")["value"]
+                .resample(frequency)
+                .agg(["sum", "count"])
+                .tail(12)
+            )
+            trend = [
+                {
+                    "period": index.strftime("%Y-%m-%d"),
+                    "value": round(float(row["sum"]), 4),
+                    "count": int(row["count"]),
+                }
+                for index, row in grouped.iterrows()
+                if row["count"]
+            ]
+
+    categorical_candidates = []
+    for name, series in data.items():
+        inferred_type = next((item["inferred_type"] for item in columns if item["name"] == str(name)), None)
+        unique_count = int(series.dropna().nunique())
+        if inferred_type in {"categorical", "boolean"} and 2 <= unique_count <= min(12, max(2, len(data) // 2)):
+            lowered_name = str(name).casefold()
+            if not any(term in lowered_name for term in ("id", "uuid", "guid", "hash", "key", "identifier", "code")):
+                categorical_candidates.append(str(name))
+
+    stacked_chart = None
+    if len(categorical_candidates) >= 2 and measure_column:
+        category_column, series_column = categorical_candidates[:2]
+        stack_frame = pd.DataFrame({
+            "category": data[category_column].astype("string"),
+            "series": data[series_column].astype("string"),
+            "value": pd.to_numeric(data[measure_column], errors="coerce"),
+        }).dropna()
+        if not stack_frame.empty:
+            grouped = stack_frame.groupby(["category", "series"], sort=False)["value"].sum().reset_index()
+            categories = grouped["category"].drop_duplicates().head(12).tolist()
+            series_values = grouped["series"].drop_duplicates().head(8).tolist()
+            points = []
+            for category in categories:
+                row = grouped[grouped["category"] == category]
+                segments = {
+                    str(series_value): round(float(row.loc[row["series"] == series_value, "value"].sum()), 4)
+                    for series_value in series_values
+                }
+                points.append({"category": str(category), "segments": segments})
+            stacked_chart = {
+                "category_column": category_column,
+                "series_column": series_column,
+                "measure_column": measure_column,
+                "aggregation": "sum",
+                "series": [str(value) for value in series_values],
+                "points": points,
+            }
+
     return {
         "row_count": len(data),
         "column_count": len(data.columns),
@@ -118,4 +215,8 @@ def analyze_dataframe(data: pd.DataFrame) -> dict:
         "duplicate_rows": int(data.duplicated().sum()),
         "columns": columns,
         "correlations": correlations,
+        "date_column": date_column,
+        "measure_column": measure_column,
+        "trend": trend,
+        "stacked_chart": stacked_chart,
     }

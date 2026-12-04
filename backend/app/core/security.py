@@ -46,7 +46,8 @@ def verify_password(password: str, encoded_hash: str) -> bool:
 
 
 JWT_ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 30
+ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "15"))
+REFRESH_TOKEN_EXPIRE_HOURS = int(os.getenv("REFRESH_TOKEN_EXPIRE_HOURS", "24"))
 
 
 def create_access_token(
@@ -69,8 +70,29 @@ def create_access_token(
         "sub": subject,
         "iat": now,
         "exp": expires_at,
+        "type": "access",
     }
 
+    return jwt.encode(payload, secret_key, algorithm=JWT_ALGORITHM)
+
+
+def create_refresh_token(*, subject: str, expires_delta: timedelta | None = None) -> str:
+    secret_key = os.getenv("JWT_SECRET_KEY")
+    if not secret_key:
+        raise RuntimeError("JWT_SECRET_KEY is not configured")
+
+    now = datetime.now(timezone.utc)
+    expires_at = now + (
+        expires_delta
+        if expires_delta is not None
+        else timedelta(hours=REFRESH_TOKEN_EXPIRE_HOURS)
+    )
+    payload = {
+        "sub": subject,
+        "iat": now,
+        "exp": expires_at,
+        "type": "refresh",
+    }
     return jwt.encode(payload, secret_key, algorithm=JWT_ALGORITHM)
 
 
@@ -88,8 +110,27 @@ def decode_access_token(token: str) -> str | None:
     except JWTError:
         return None
 
+    if payload.get("type", "access") != "access":
+        return None
+
     subject = payload.get("sub")
     if not isinstance(subject, str) or not subject:
         return None
 
     return subject
+
+
+def decode_refresh_token(token: str) -> str | None:
+    secret_key = os.getenv("JWT_SECRET_KEY")
+    if not secret_key:
+        raise RuntimeError("JWT_SECRET_KEY is not configured")
+
+    try:
+        payload = jwt.decode(token, secret_key, algorithms=[JWT_ALGORITHM])
+    except JWTError:
+        return None
+
+    if payload.get("type") != "refresh":
+        return None
+    subject = payload.get("sub")
+    return subject if isinstance(subject, str) and subject else None

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { API_BASE_URL, apiRequest } from "../api/client";
 
 const DASHBOARD_WIDGETS = [
@@ -17,7 +17,10 @@ function defaultLayout(title = "Dataset dashboard") {
         visible_widgets: DASHBOARD_WIDGETS.map((widget) => widget.id),
         category_column: null,
         numeric_column: null,
+        series_column: null,
         distribution_chart: "bar",
+        stacked_chart: "none",
+        aggregation: "sum",
     };
 }
 
@@ -29,6 +32,31 @@ function getQualityScore(dataset) {
 
 function formatValue(value) {
     return Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
+function isChartFriendlyCategory(column, rowCount) {
+    const name = String(column?.name || "").toLowerCase();
+    const uniqueCount = Number(column?.unique_count || 0);
+    const looksLikeIdentifier = /(^|[_\s-])(id|uuid|guid|hash|key|identifier|code)([_\s-]|$)/.test(name)
+        || /(id|uuid|guid|hash|key|identifier|code)$/.test(name);
+    const tooManyValues = uniqueCount > Math.min(24, Math.max(8, Math.round(rowCount * 0.25)));
+    return !looksLikeIdentifier && !tooManyValues;
+}
+
+function isChartFriendlyNumeric(column) {
+    const name = String(column?.name || "").trim().toLowerCase();
+    return !/^unnamed(:|$)/.test(name)
+        && !/^\d+$/.test(name)
+        && !/(^|[_\s-])(id|uuid|guid|hash|key|identifier|code)([_\s-]|$)/.test(name)
+        && !/(id|uuid|guid|hash|key|identifier|code)$/.test(name);
+}
+
+function getPreferredCategoryColumn(columns, rowCount) {
+    return columns.find((column) => isChartFriendlyCategory(column, rowCount)) || columns[0];
+}
+
+function formatColumnName(name) {
+    return String(name || "").replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/\s+/g, " ").trim().replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 const CHART_COLORS = ["#2878b5", "#32a27a", "#e39b3d", "#8d6ac8", "#d56f68", "#4a9da7"];
@@ -181,6 +209,63 @@ function NumericProfileChart({ column }) {
     ) : <p className="dataset-chart-empty">No numeric statistics are available for this column.</p>;
 }
 
+function TrendChart({ trend, measureColumn, chartType, onSelect }) {
+    if (!trend?.length) return <p className="dataset-chart-empty">Add a date field and a measure such as revenue, sales, amount, or value to create a trend.</p>;
+    const maximum = Math.max(1, ...trend.map((item) => Math.abs(item.value)));
+    if (chartType === "area") {
+        const points = trend.map((item, index) => `${trend.length === 1 ? 50 : index / (trend.length - 1) * 100},${95 - Math.abs(item.value) / maximum * 80}`).join(" ");
+        return <div className="dataset-trend-chart dataset-area-chart" role="img" aria-label={`${formatColumnName(measureColumn)} area trend over time`}>
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+                <polygon points={`0,100 ${points} 100,100`} />
+                <polyline points={points} />
+                {trend.map((item, index) => <circle key={item.period} cx={trend.length === 1 ? 50 : index / (trend.length - 1) * 100} cy={95 - Math.abs(item.value) / maximum * 80} r="1.8" onClick={() => onSelect(item)} />)}
+            </svg>
+            <div className="dataset-trend-axis">{trend.map((item) => <span key={item.period}>{item.period.slice(0, 7)}</span>)}</div>
+            <p className="dataset-chart-caption">{formatColumnName(measureColumn)} over time. Select a point to inspect the period.</p>
+        </div>;
+    }
+    return (
+        <div className="dataset-trend-chart" role="img" aria-label={`${formatColumnName(measureColumn)} trend over time`}>
+            <div className="dataset-trend-bars">
+                {trend.map((item) => (
+                    <button className="dataset-trend-bar" type="button" key={item.period} onClick={() => onSelect(item)} title={`${item.period}: ${formatValue(item.value)}`}>
+                        <span style={{ height: `${Math.max(5, Math.abs(item.value) / maximum * 100)}%` }} />
+                        <small>{item.period.slice(0, 7)}</small>
+                    </button>
+                ))}
+            </div>
+            <p className="dataset-chart-caption">{formatColumnName(measureColumn)} by {trend.length > 1 && trend[1].period.slice(0, 7) === trend[0].period.slice(0, 7) ? "day" : "period"}. Select a bar to inspect the period.</p>
+        </div>
+    );
+}
+
+function StackedChart({ chart, chartType = "bar" }) {
+    if (!chart?.points?.length || !chart?.series?.length) {
+        return <p className="dataset-chart-empty">A stacked chart needs two category fields and one numeric measure.</p>;
+    }
+    const maximum = Math.max(1, ...chart.points.map((point) => chart.series.reduce((sum, key) => sum + Number(point.segments?.[key] || 0), 0)));
+    return (
+        <div className={`dataset-stacked-chart${chartType === "area" ? " dataset-stacked-chart-area" : ""}`} role="img" aria-label={`${formatColumnName(chart.measure_column)} by ${formatColumnName(chart.category_column)}, stacked by ${formatColumnName(chart.series_column)}`}>
+            <div className="dataset-stacked-plot">
+                {chart.points.map((point) => {
+                    const total = chart.series.reduce((sum, key) => sum + Number(point.segments?.[key] || 0), 0);
+                    return (
+                        <div className="dataset-stacked-column" key={point.category} title={`${point.category}: ${formatValue(total)}`}>
+                            <div className="dataset-stacked-stack" style={{ height: `${Math.max(4, total / maximum * 100)}%` }}>
+                                {chart.series.map((key, index) => <span key={key} style={{ flex: Math.max(0, Number(point.segments?.[key] || 0)), background: CHART_COLORS[index % CHART_COLORS.length] }} title={`${key}: ${formatValue(point.segments?.[key] || 0)}`} />)}
+                            </div>
+                            <small>{point.category}</small>
+                        </div>
+                    );
+                })}
+            </div>
+            <ul className="dataset-stacked-legend">
+                {chart.series.map((key, index) => <li key={key}><span style={{ background: CHART_COLORS[index % CHART_COLORS.length] }} /><span>{key}</span></li>)}
+            </ul>
+        </div>
+    );
+}
+
 function FolderDashboard({ datasetIds, location }) {
     const datasetKey = datasetIds.join(",");
     const [datasets, setDatasets] = useState([]);
@@ -192,6 +277,7 @@ function FolderDashboard({ datasetIds, location }) {
     const [progress, setProgress] = useState("");
     const [chartType, setChartType] = useState("bar");
     const [error, setError] = useState("");
+    const autoGenerateStarted = useRef(false);
 
     useEffect(() => {
         let isCurrent = true;
@@ -299,6 +385,18 @@ function FolderDashboard({ datasetIds, location }) {
     );
     const needsGeneration = datasets.some((item) => !analyses[item.id]);
 
+    useEffect(() => {
+        if (
+            !location.state?.uploadSummary
+            || isLoading
+            || !datasets.length
+            || !needsGeneration
+            || autoGenerateStarted.current
+        ) return;
+        autoGenerateStarted.current = true;
+        generateAllDashboards();
+    }, [datasets, isLoading, location.state?.uploadSummary, needsGeneration]);
+
     return (
         <main className="workspace-page workspace-page-no-sidebar">
             <aside className="workspace-sidebar" aria-label="Dashboard sections">
@@ -370,8 +468,9 @@ function FolderDashboard({ datasetIds, location }) {
                         const analysis = analyses[item.id];
                         const results = analysis?.results;
                         const columns = results?.columns || [];
-                        const categorical = columns.find((column) => ["categorical", "boolean"].includes(column.inferred_type) && column.top_values?.length);
-                        const numeric = columns.find((column) => column.inferred_type === "numeric" && column.statistics);
+                        const categoryColumns = columns.filter((column) => ["categorical", "boolean"].includes(column.inferred_type) && column.top_values?.length);
+                        const categorical = getPreferredCategoryColumn(categoryColumns, results?.row_count || item.row_count || 0);
+                        const numeric = columns.find((column) => column.inferred_type === "numeric" && column.statistics && isChartFriendlyNumeric(column));
                         const missing = columns.filter((column) => column.missing_count > 0).sort((a, b) => b.missing_count - a.missing_count).slice(0, 6);
                         const issues = qualityIssues[item.id] || [];
 
@@ -434,11 +533,13 @@ function FolderDashboard({ datasetIds, location }) {
 
 function SingleDatasetDashboard() {
     const location = useLocation();
+    const navigate = useNavigate();
     const preferredDatasetId = location.state?.datasetId
         || new URLSearchParams(location.search).get("datasets")?.split(",")[0];
     const [datasets, setDatasets] = useState([]);
     const [reports, setReports] = useState([]);
     const [dashboardExports, setDashboardExports] = useState([]);
+    const [dashboardTemplates, setDashboardTemplates] = useState([]);
     const [datasetFilter, setDatasetFilter] = useState("all");
     const [dataset, setDataset] = useState(null);
     const [analysis, setAnalysis] = useState(null);
@@ -460,6 +561,22 @@ function SingleDatasetDashboard() {
     const [isExportingSummary, setIsExportingSummary] = useState(false);
     const [exportPendingDelete, setExportPendingDelete] = useState(null);
     const [downloadMessage, setDownloadMessage] = useState("");
+    const [selectedTrendPoint, setSelectedTrendPoint] = useState(null);
+    const [trendChartType, setTrendChartType] = useState("bar");
+    const [trendRange, setTrendRange] = useState("all");
+    const [dashboardTheme, setDashboardTheme] = useState("light");
+    const [templateName, setTemplateName] = useState("");
+    const autoAnalysisStarted = useRef(false);
+
+    useEffect(() => {
+        const root = document.documentElement;
+        const previousTheme = root.getAttribute("data-adp-theme");
+        if (dashboardTheme === "dark") root.setAttribute("data-adp-theme", "dark");
+        return () => {
+            if (previousTheme) root.setAttribute("data-adp-theme", previousTheme);
+            else root.removeAttribute("data-adp-theme");
+        };
+    }, [dashboardTheme]);
 
     useEffect(() => {
         let isCurrent = true;
@@ -475,10 +592,22 @@ function SingleDatasetDashboard() {
                     apiRequest("/api/settings", { token }),
                     apiRequest("/api/dashboard/exports", { token }),
                 ]);
+                const templates = await apiRequest("/api/dashboard/templates", { token }).catch(() => []);
                 if (!isCurrent) return;
-                setDatasets(result);
+                const localFolderGroups = JSON.parse(window.localStorage.getItem("adp-folder-groups") || "[]");
+                const localFolderByDataset = new Map(
+                    localFolderGroups.flatMap((group) => (group.dataset_ids || []).map((id) => [String(id), group])),
+                );
+                setDatasets(result.map((item) => {
+                    if (item.folder_id) return item;
+                    const localFolder = localFolderByDataset.get(String(item.id));
+                    return localFolder
+                        ? { ...item, folder_id: localFolder.id, folder_name: localFolder.name }
+                        : item;
+                }));
                 setReports(reportRows);
                 setDashboardExports(exportRows);
+                setDashboardTemplates(templates);
                 setAnalysisView(settings.dashboard_analysis_view);
                 setTimeRange(settings.dashboard_time_range);
 
@@ -573,6 +702,16 @@ function SingleDatasetDashboard() {
         return datasets.filter((item) => new Date(item.created_at).getTime() >= since);
     }, [datasets, timeRange]);
 
+    const folderGroups = useMemo(() => {
+        const groups = new Map();
+        datasets.filter((item) => item.folder_id).forEach((item) => {
+            const current = groups.get(item.folder_id) || { id: item.folder_id, name: item.folder_name || "Uploaded folder", datasets: [] };
+            current.datasets.push(item);
+            groups.set(item.folder_id, current);
+        });
+        return [...groups.values()];
+    }, [datasets]);
+
     useEffect(() => {
         if (datasetFilter !== "all" && !visibleDatasets.some((item) => String(item.id) === datasetFilter)) {
             setDatasetFilter("all");
@@ -592,14 +731,22 @@ function SingleDatasetDashboard() {
         (column) => ["categorical", "boolean"].includes(column.inferred_type) && column.top_values?.length,
     );
     const numericColumns = analysisColumns.filter(
-        (column) => column.inferred_type === "numeric" && column.statistics,
+        (column) => column.inferred_type === "numeric" && column.statistics && isChartFriendlyNumeric(column),
     );
     const selectedDistributionColumn = categoricalColumns.find(
         (column) => column.name === layoutDraft?.category_column,
-    ) || categoricalColumns[0];
+    ) || getPreferredCategoryColumn(categoricalColumns, analysis?.results?.row_count || dataset?.row_count || 0);
     const selectedNumericColumn = numericColumns.find(
         (column) => column.name === layoutDraft?.numeric_column,
     ) || numericColumns[0];
+    const trend = analysis?.results?.trend || [];
+    const visibleTrend = trendRange === "all" ? trend : trend.slice(-Number(trendRange));
+    const trendMeasureColumn = analysis?.results?.measure_column || selectedNumericColumn?.name;
+    const trendDateColumn = analysis?.results?.date_column;
+    const stackedChart = analysis?.results?.stacked_chart;
+    const effectiveStackedChartType = layoutDraft?.stacked_chart && layoutDraft.stacked_chart !== "none"
+        ? layoutDraft.stacked_chart
+        : stackedChart ? "bar" : "none";
     const visibleWidgets = new Set(layoutDraft?.visible_widgets || DASHBOARD_WIDGETS.map((widget) => widget.id));
     const missingColumns = analysisColumns
         .filter((column) => column.missing_count > 0)
@@ -642,34 +789,39 @@ function SingleDatasetDashboard() {
     const analysisQualityScore = analysisCells
         ? Math.round(((analysisCells - analysis.results.missing_cells) / analysisCells) * 100)
         : null;
+    const detectedMeasure = analysis?.results?.measure_column
+        ? analysisColumns.find((column) => column.name === analysis.results.measure_column)
+        : null;
     const selectedMetrics = analysis ? [
         {
-            label: "Rows analyzed",
-            value: formatValue(analysis.results.row_count),
-            note: dataset?.name || "Selected dataset",
+            label: detectedMeasure ? `${formatColumnName(detectedMeasure.name)} total` : "Records analyzed",
+            value: detectedMeasure?.statistics?.sum !== undefined
+                ? formatValue(detectedMeasure.statistics.sum)
+                : formatValue(analysis.results.row_count),
+            note: detectedMeasure ? `Automatic measure from ${dataset?.name || "this dataset"}` : (dataset?.name || "Selected dataset"),
             tone: "green",
         },
         {
-            label: "Columns",
+            label: "Data fields",
             value: formatValue(analysis.results.column_count),
             note: "Fields in this dataset",
             tone: "blue",
         },
         {
-            label: "Data quality",
+            label: "Data completeness",
             value: analysisQualityScore === null ? "—" : `${analysisQualityScore}%`,
             note: `${formatValue(analysis.results.missing_cells)} missing cells · ${formatValue(analysis.results.duplicate_rows)} duplicate rows`,
             tone: "violet",
         },
         {
-            label: "Duplicate rows",
+            label: "Review items",
             value: formatValue(analysis.results.duplicate_rows),
             note: qualityIssues.length
                 ? `${qualityIssues.length} quality findings`
                 : "No quality findings",
             tone: "amber",
         },
-    ] : accountMetrics;
+        ] : accountMetrics;
 
     const downloadDashboardExport = async (savedExport) => {
         setDownloadMessage("");
@@ -697,6 +849,13 @@ function SingleDatasetDashboard() {
 
     const saveDashboardLayout = async (layoutToSave = layoutDraft) => {
         if (!datasetFilter || !layoutToSave) return;
+        const persistedLayout = {
+            ...layoutToSave,
+            category_column: layoutToSave.category_column || selectedDistributionColumn?.name || null,
+            numeric_column: layoutToSave.numeric_column || selectedNumericColumn?.name || null,
+            series_column: layoutToSave.series_column || stackedChart?.series_column || null,
+            stacked_chart: layoutToSave.stacked_chart || effectiveStackedChartType,
+        };
         setIsSavingDashboard(true);
         setLayoutMessage("");
         try {
@@ -705,7 +864,7 @@ function SingleDatasetDashboard() {
                 {
                     method: "PUT",
                     token: window.localStorage.getItem("adp-access-token"),
-                    body: JSON.stringify(layoutToSave),
+                    body: JSON.stringify(persistedLayout),
                 },
             );
             setDashboardLayout(savedLayout);
@@ -716,6 +875,44 @@ function SingleDatasetDashboard() {
             setLayoutMessage(saveError.message || "The dashboard changes could not be saved.");
         } finally {
             setIsSavingDashboard(false);
+        }
+    };
+
+    const saveDashboardTemplate = async () => {
+        const name = templateName.trim();
+        if (!name || !layoutDraft) return;
+        try {
+            const template = await apiRequest("/api/dashboard/templates", {
+                method: "POST",
+                token: window.localStorage.getItem("adp-access-token"),
+                body: JSON.stringify({ name, description: `${layoutDraft.title} layout`, theme: dashboardTheme, layout: layoutDraft }),
+            });
+            setDashboardTemplates((current) => [...current, template]);
+            setTemplateName("");
+            setLayoutMessage(`Saved template “${template.name}”.`);
+        } catch (templateError) {
+            setLayoutMessage(templateError.message || "The dashboard template could not be saved.");
+        }
+    };
+
+    const applyDashboardTemplate = (templateId) => {
+        const template = dashboardTemplates.find((item) => item.id === templateId);
+        if (!template) return;
+        setLayoutDraft({ ...defaultLayout(dataset?.name), ...template.layout });
+        setDashboardTheme(template.theme || "light");
+        setLayoutMessage(`Applied “${template.name}”. Save dashboard to keep these changes.`);
+    };
+
+    const deleteDashboardTemplate = async (templateId) => {
+        try {
+            await apiRequest(`/api/dashboard/templates/${encodeURIComponent(templateId)}`, {
+                method: "DELETE",
+                token: window.localStorage.getItem("adp-access-token"),
+            });
+            setDashboardTemplates((current) => current.filter((item) => item.id !== templateId));
+            setLayoutMessage("Template deleted.");
+        } catch (templateError) {
+            setLayoutMessage(templateError.message || "The dashboard template could not be deleted.");
         }
     };
 
@@ -813,8 +1010,20 @@ function SingleDatasetDashboard() {
         }
     };
 
+    useEffect(() => {
+        if (
+            !location.state?.uploadSummary
+            || isLoading
+            || datasetFilter === "all"
+            || analysis
+            || autoAnalysisStarted.current
+        ) return;
+        autoAnalysisStarted.current = true;
+        runAnalysis();
+    }, [analysis, datasetFilter, isLoading, location.state?.uploadSummary]);
+
     return (
-        <main className={`workspace-page workspace-page-empty${isWorkspaceOpen ? "" : " workspace-page-collapsed"}`}>
+        <main className={`workspace-page workspace-page-empty dashboard-theme-${dashboardTheme}${isWorkspaceOpen ? "" : " workspace-page-collapsed"}`}>
             <aside className="workspace-sidebar" aria-label="Dashboard sections">
                 <div className="workspace-sidebar-header"><button className="workspace-hide-control" type="button" aria-label="Hide workspace" aria-expanded={isWorkspaceOpen} onClick={() => setIsWorkspaceOpen(false)}>☰</button></div>
                 <Link className="workspace-nav-link" to="/">Home</Link>
@@ -866,15 +1075,26 @@ function SingleDatasetDashboard() {
                     <div><p className="dashboard-eyebrow">ANALYTICAL DASHBOARD</p><h1>{layoutDraft?.title || dataset?.name || "Start with your data"}</h1><p className="workspace-subtitle">{analysis ? `${formatValue(analysis.results.row_count)} rows · ${analysis.results.column_count} columns · analyzed ${new Date(analysis.created_at).toLocaleString()}` : "Upload a dataset to generate charts, quality insights, and a report from your data."}</p></div>
                     <div className="workspace-actions">
                         {analysis && <button className="workspace-analysis-button" type="button" onClick={() => setIsEditingDashboard((editing) => !editing)}>{isEditingDashboard ? "Close editor" : "Customize dashboard"}</button>}
-                        {analysis && <button className="workspace-analysis-button" type="button" onClick={() => window.print()}>Print / save dashboard</button>}
+                        {analysis && <button className="workspace-analysis-button" type="button" onClick={() => window.print()}>Export visual PDF</button>}
                         <button className="workspace-analysis-button" type="button" onClick={runAnalysis} disabled={isAnalyzing || datasetFilter === "all"}>{isAnalyzing ? "Generating…" : analysis ? "Regenerate dashboard" : "Generate dashboard"}</button>
                         <Link className="workspace-primary-button" to="/upload">Upload dataset</Link>
                     </div>
                 </div>
 
                 <div className="workspace-filterbar workspace-filterbar-expanded dashboard-filterbar" aria-label="Dashboard filters">
-                    <label id="dataset-filter">Dataset<select aria-label="Dataset" value={datasetFilter} onChange={(event) => setDatasetFilter(event.target.value)} disabled={isLoading}>
+                    <label id="dataset-filter">Dataset or folder<select aria-label="Dataset" value={datasetFilter} onChange={(event) => {
+                        const value = event.target.value;
+                        if (value.startsWith("folder:")) {
+                            const group = folderGroups.find((item) => `folder:${item.id}` === value);
+                            const ids = group ? group.datasets.map((item) => item.id) : visibleDatasets.map((item) => item.id);
+                            if (ids.length) navigate(`/dashboard?datasets=${ids.join(",")}&folder=1`);
+                            return;
+                        }
+                        setDatasetFilter(value);
+                    }} disabled={isLoading}>
                         <option value="all">All uploaded datasets</option>
+                        {visibleDatasets.length > 1 && <option value="folder:all">📁 All uploaded files ({visibleDatasets.length})</option>}
+                        {folderGroups.map((group) => <option value={`folder:${group.id}`} key={`folder-${group.id}`}>📁 {group.name} ({group.datasets.length} files)</option>)}
                         {visibleDatasets.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
                     </select></label>
                     <label>Analysis view<select aria-label="Analysis view" value={analysisView} onChange={(event) => setAnalysisView(event.target.value)}>
@@ -923,6 +1143,17 @@ function SingleDatasetDashboard() {
                         ))}
                     </fieldset>
                     <div className="dashboard-editor-fields">
+                        <label>Saved template
+                            <select aria-label="Saved dashboard template" defaultValue="" onChange={(event) => applyDashboardTemplate(event.target.value)}>
+                                <option value="">Choose a template</option>
+                                {dashboardTemplates.map((template) => <option value={template.id} key={template.id}>{template.name}</option>)}
+                            </select>
+                        </label>
+                        <label>Dashboard theme
+                            <select aria-label="Dashboard theme" value={dashboardTheme} onChange={(event) => setDashboardTheme(event.target.value)}>
+                                <option value="light">Light</option><option value="dark">Dark</option><option value="teal">Teal</option><option value="executive">Executive</option>
+                            </select>
+                        </label>
                         <label>Value distribution column
                             <select
                                 aria-label="Value distribution column"
@@ -946,6 +1177,17 @@ function SingleDatasetDashboard() {
                                 <option value="donut">Donut</option>
                             </select>
                         </label>
+                        <label>Stacked series column
+                            <select aria-label="Stacked series column" value={layoutDraft.series_column || stackedChart?.series_column || ""} onChange={(event) => setLayoutDraft((current) => ({ ...current, series_column: event.target.value || null }))} disabled={categoricalColumns.length < 2}>
+                                <option value="">No stacked series</option>
+                                {categoricalColumns.filter((column) => column.name !== (layoutDraft.category_column || selectedDistributionColumn?.name)).map((column) => <option key={column.name} value={column.name}>{column.name}</option>)}
+                            </select>
+                        </label>
+                        <label>Stacked chart style
+                            <select aria-label="Stacked chart style" value={layoutDraft.stacked_chart || "none"} onChange={(event) => setLayoutDraft((current) => ({ ...current, stacked_chart: event.target.value }))} disabled={!stackedChart}>
+                                <option value="none">Off</option><option value="bar">Stacked bar</option><option value="area">Stacked area</option>
+                            </select>
+                        </label>
                         <label>Numeric profile column
                             <select
                                 aria-label="Numeric profile column"
@@ -960,13 +1202,30 @@ function SingleDatasetDashboard() {
                     </div>
                     <div className="dashboard-editor-actions">
                         <button className="workspace-primary-button" type="button" onClick={() => saveDashboardLayout()} disabled={isSavingDashboard || !layoutDraft.title.trim()}>{isSavingDashboard ? "Saving…" : "Save dashboard"}</button>
+                        <input className="dashboard-template-name" aria-label="New template name" placeholder="Template name" value={templateName} onChange={(event) => setTemplateName(event.target.value)} />
+                        <button type="button" className="workspace-analysis-button" onClick={saveDashboardTemplate} disabled={!templateName.trim()}>Save as template</button>
+                        {dashboardTemplates.map((template) => <button type="button" className="dashboard-template-delete" key={template.id} onClick={() => deleteDashboardTemplate(template.id)} aria-label={`Delete ${template.name}`}>Delete {template.name}</button>)}
                         <button type="button" className="report-preview-close" onClick={cancelDashboardEdit} disabled={isSavingDashboard}>Cancel</button>
                     </div>
                 </section>}
                 <section className="metric-grid" aria-label="Workspace summary">{selectedMetrics.map((metric) => <article className={`metric-card metric-${metric.tone}`} key={metric.label}><div className="metric-card-head" /><p>{metric.label}</p><strong>{metric.value}</strong><small>{metric.note}</small></article>)}</section>
+                {analysis && <section className="dashboard-context-strip" aria-label="Dashboard context">
+                    <div><span>Dataset</span><strong>{dataset?.name || "Selected dataset"}</strong></div>
+                    <div><span>Trend signal</span><strong>{trendDateColumn && trendMeasureColumn ? `${formatColumnName(trendMeasureColumn)} over time` : "No time series detected"}</strong></div>
+                    <div><span>Analysis scope</span><strong>{formatValue(analysis.results.row_count)} records · {formatValue(analysis.results.column_count)} fields</strong></div>
+                </section>}
 
                 {analysis ? (
                     <div className="workspace-content-grid dataset-dashboard-grid">
+                        {trend.length > 0 && <article className="dashboard-panel dataset-chart-panel dashboard-trend-panel">
+                            <div className="panel-heading"><div><h2>{formatColumnName(trendMeasureColumn)} over time</h2><p>{formatColumnName(trendDateColumn)} trend with clickable period drill-down.</p></div><div className="dataset-chart-heading-controls"><label className="dataset-chart-select">Chart style<select aria-label="Trend chart style" value={trendChartType} onChange={(event) => setTrendChartType(event.target.value)}><option value="bar">Bars</option><option value="area">Area</option></select></label><label className="dataset-chart-select">Range<select aria-label="Trend range" value={trendRange} onChange={(event) => setTrendRange(event.target.value)}><option value="all">All periods</option><option value="6">Last 6</option><option value="3">Last 3</option></select></label></div></div>
+                            <TrendChart trend={visibleTrend} measureColumn={trendMeasureColumn} chartType={trendChartType} onSelect={setSelectedTrendPoint} />
+                            {selectedTrendPoint && <div className="dashboard-drilldown" role="status"><strong>{selectedTrendPoint.period}</strong><span>{formatValue(selectedTrendPoint.value)} {formatColumnName(trendMeasureColumn)}</span><small>{formatValue(selectedTrendPoint.count)} records included</small><button type="button" onClick={() => setSelectedTrendPoint(null)}>Clear</button></div>}
+                        </article>}
+                        {effectiveStackedChartType !== "none" && <article className="dashboard-panel dataset-chart-panel dashboard-stacked-panel">
+                            <div className="panel-heading"><div><h2>{stackedChart ? `${formatColumnName(stackedChart.measure_column)} by ${formatColumnName(stackedChart.category_column)}` : "Stacked comparison"}</h2><p>{stackedChart ? `Stacked by ${formatColumnName(stackedChart.series_column)} using ${stackedChart.aggregation}.` : "This dataset does not have enough compatible fields for a stacked chart."}</p></div></div>
+                            <StackedChart chart={stackedChart} chartType={effectiveStackedChartType} />
+                        </article>}
                         {(analysisView === "overview" || analysisView === "activity") && visibleWidgets.has("value-distribution") && <article className="dashboard-panel dataset-chart-panel">
                             <div className="panel-heading">
                                 <div><h2>Category breakdown</h2><p>Compare the most common groups. Bars compare counts; pie and donut charts compare each group’s share.</p></div>
@@ -988,7 +1247,7 @@ function SingleDatasetDashboard() {
                         </article>}
                         {(analysisView === "overview" || analysisView === "activity") && visibleWidgets.has("numeric-profile") && <article className="dashboard-panel dataset-chart-panel">
                             <div className="panel-heading">
-                                <div><h2>Numeric profile</h2><p>A quick statistical summary of your selected numeric field.</p></div>
+                                <div><h2>{selectedNumericColumn ? `${formatColumnName(selectedNumericColumn.name)} summary` : "Numeric summary"}</h2><p>Range and central tendency for this measure.</p></div>
                                 {selectedNumericColumn && <span className="dataset-chart-selected-column">{selectedNumericColumn.name}</span>}
                             </div>
                             {selectedNumericColumn
@@ -997,7 +1256,7 @@ function SingleDatasetDashboard() {
                         </article>}
                         {(analysisView === "overview" || analysisView === "activity") && visibleWidgets.has("numeric-profile") && <article className="dashboard-panel dataset-chart-panel">
                             <div className="panel-heading">
-                                <div><h2>Value histogram</h2><p>See how often values fall within each numeric range.</p></div>
+                                <div><h2>{selectedNumericColumn ? `${formatColumnName(selectedNumericColumn.name)} ranges` : "Value ranges"}</h2><p>How records are distributed across numeric ranges.</p></div>
                                 {selectedNumericColumn && <span className="dataset-chart-selected-column">{selectedNumericColumn.name}</span>}
                             </div>
                             {selectedNumericColumn
@@ -1005,7 +1264,7 @@ function SingleDatasetDashboard() {
                                 : <p className="dataset-chart-empty">A histogram appears when the dataset contains a numeric column.</p>}
                         </article>}
                         {(analysisView === "overview" || analysisView === "summary") && visibleWidgets.has("missing-values") && <article className="dashboard-panel dataset-chart-panel">
-                            <div className="panel-heading"><div><h2>Missing values by column</h2><p>Columns with the most missing values</p></div></div>
+                                <div className="panel-heading"><div><h2>Data completeness</h2><p>Fields that need the most attention</p></div></div>
                             {missingColumns.length ? (
                                 <div className="dataset-chart-bars" role="img" aria-label="Missing values by column">
                                     {missingColumns.map((column) => (
@@ -1019,7 +1278,7 @@ function SingleDatasetDashboard() {
                             ) : <p className="dataset-chart-empty">Great quality: no missing values were detected.</p>}
                         </article>}
                         {(analysisView === "overview" || analysisView === "summary") && visibleWidgets.has("column-overview") && <article className="dashboard-panel dataset-chart-panel">
-                            <div className="panel-heading"><div><h2>Column overview</h2><p>Detected data types and unique values</p></div></div>
+                                <div className="panel-heading"><div><h2>Dataset fields</h2><p>Detected types, distinct values, and completeness</p></div></div>
                             <div className="dataset-columns-table-wrap"><table className="dataset-columns-table">
                                 <thead><tr><th scope="col">Column</th><th scope="col">Type</th><th scope="col">Unique</th><th scope="col">Missing</th></tr></thead>
                                 <tbody>{analysisColumns.map((column) => <tr key={column.name}>
@@ -1028,11 +1287,11 @@ function SingleDatasetDashboard() {
                             </table></div>
                         </article>}
                         {(analysisView === "overview" || analysisView === "summary") && visibleWidgets.has("correlations") && <article className="dashboard-panel dataset-chart-panel dataset-correlation-panel">
-                            <div className="panel-heading"><div><h2>Numeric relationships</h2><p>Compare linear relationships between numeric fields.</p></div></div>
+                            <div className="panel-heading"><div><h2>Relationships between measures</h2><p>How numeric fields move together.</p></div></div>
                             <CorrelationHeatmap correlations={analysis.results.correlations} />
                         </article>}
                         {visibleWidgets.has("insights") && <article className="dashboard-panel dataset-insight-panel">
-                            <div className="panel-heading"><div><h2>What this dataset shows</h2><p>Plain-language highlights from the analysis</p></div><Link to="/reports" className="panel-link">Create a report</Link></div>
+                            <div className="panel-heading"><div><h2>Key findings for {dataset?.name || "this dataset"}</h2><p>Plain-language highlights from the analysis</p></div><Link to="/reports" className="panel-link">Create a report</Link></div>
                             <ul>
                                 <li><strong>{analysis.results.row_count.toLocaleString()}</strong> rows across <strong>{analysis.results.column_count}</strong> columns.</li>
                                 {selectedDistributionColumn?.top_values?.[0] && <li><strong>{selectedDistributionColumn.top_values[0].value}</strong> is the most common value in <strong>{selectedDistributionColumn.name}</strong> ({formatValue(selectedDistributionColumn.top_values[0].count)} records).</li>}
@@ -1071,8 +1330,9 @@ function Dashboard() {
         ? location.state.datasetIds
         : (queryIds || "").split(",");
     const datasetIds = [...new Set(requestedIds.map(String).filter(Boolean))];
+    const isFolderWorkspace = new URLSearchParams(location.search).get("folder") === "1";
 
-    return datasetIds.length > 1
+    return isFolderWorkspace || datasetIds.length > 1
         ? <FolderDashboard datasetIds={datasetIds} location={location} />
         : <SingleDatasetDashboard />;
 }

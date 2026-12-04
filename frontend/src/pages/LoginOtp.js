@@ -41,6 +41,7 @@ function LoginOtp() {
                 body: JSON.stringify({ challenge_id: challengeId, code: code.trim() }),
             });
             window.localStorage.setItem("adp-access-token", result.access_token);
+            window.localStorage.setItem("adp-refresh-token", result.refresh_token);
             window.localStorage.setItem("adp-authenticated", "true");
             window.dispatchEvent(new Event("adp-auth-changed"));
             if (result.password_reset_required) {

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { apiRequest } from "../api/client";
+import Captcha from "../components/Captcha";
 
 function isStrongPassword(password) {
     return password.length >= 8
@@ -19,6 +20,8 @@ function ForgetPassword() {
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [step, setStep] = useState("email");
     const [isComplete, setIsComplete] = useState(false);
+    const [captchaToken, setCaptchaToken] = useState("");
+    const [captchaCode, setCaptchaCode] = useState("");
 
     async function requestCode(event) {
         event.preventDefault();
@@ -27,7 +30,7 @@ function ForgetPassword() {
         try {
             const result = await apiRequest("/api/auth/password/forgot", {
                 method: "POST",
-                body: JSON.stringify({ email: email.trim().toLowerCase() }),
+                body: JSON.stringify({ email: email.trim().toLowerCase(), captcha_token: captchaToken, captcha_code: captchaCode }),
             });
             setChallengeId(result.challenge_id);
             setCode("");
@@ -106,6 +109,7 @@ function ForgetPassword() {
                                         required
                                     />
                                 </label>
+                                <Captcha code={captchaCode} onCodeChange={setCaptchaCode} onTokenChange={setCaptchaToken} />
                                 {error && <p className="login-error" role="alert">{error}</p>}
                                 <button className="login-submit" type="submit" disabled={isSubmitting}>
                                     {isSubmitting ? "Sending…" : "Send reset code"}

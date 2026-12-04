@@ -13,6 +13,8 @@ function Reports() {
     const [previewData, setPreviewData] = useState(null);
     const [previewUrl, setPreviewUrl] = useState("");
     const [previewingReportId, setPreviewingReportId] = useState(null);
+    const [reportQuery, setReportQuery] = useState("");
+    const [reportFormatFilter, setReportFormatFilter] = useState("all");
     const [isLoading, setIsLoading] = useState(true);
     const [isGenerating, setIsGenerating] = useState(false);
     const [error, setError] = useState("");
@@ -97,7 +99,7 @@ function Reports() {
             if (report.format === "pdf") {
                 const response = await fetch(
                     `${API_BASE_URL}/api/reports/reports/${encodeURIComponent(report.id)}/download`,
-                    { headers: { Authorization: `******"adp-access-token")}` } },
+                    { headers: { Authorization: `Bearer ${token}` } },
                 );
                 if (!response.ok) {
                     const result = await response.json().catch(() => ({}));
@@ -138,7 +140,7 @@ function Reports() {
             link.click();
             link.remove();
             window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-            setMessage("A copy was downloaded to your device. The stored report remains available here until deleted.");
+            setMessage("The report was downloaded. The stored copy remains available here until deleted.");
         } catch (downloadError) {
             setError(downloadError.message || "The report could not be downloaded.");
         }
@@ -179,6 +181,14 @@ function Reports() {
     const lastGenerated = reports.length
         ? new Date(reports[0].created_at).toLocaleString()
         : "None yet";
+    const visibleReports = reports.filter((report) => {
+        const matchesFormat = reportFormatFilter === "all" || report.format === reportFormatFilter;
+        const searchText = reportQuery.trim().toLowerCase();
+        const matchesQuery = !searchText
+            || report.dataset_name.toLowerCase().includes(searchText)
+            || report.format.toLowerCase().includes(searchText);
+        return matchesFormat && matchesQuery;
+    });
 
     return (
         <main className="reports-page">
@@ -299,7 +309,25 @@ function Reports() {
                 <p className="reports-status" role="status">Loading reports...</p>
             ) : reports.length ? (
                 <section className="reports-list" aria-label="Available reports">
-                    {reports.map((report) => (
+                    <div className="reports-library-toolbar">
+                        <div>
+                            <h2>Report library</h2>
+                            <p>{visibleReports.length} of {reports.length} reports shown</p>
+                        </div>
+                        <div className="reports-library-controls">
+                            <label className="reports-search-field">
+                                <span className="sr-only">Search reports</span>
+                                <input type="search" placeholder="Search by dataset" aria-label="Search reports" value={reportQuery} onChange={(event) => setReportQuery(event.target.value)} />
+                            </label>
+                            <label className="sr-only" htmlFor="report-format-filter">Filter by format</label>
+                            <select id="report-format-filter" aria-label="Filter reports by format" value={reportFormatFilter} onChange={(event) => setReportFormatFilter(event.target.value)}>
+                                <option value="all">All formats</option>
+                                <option value="pdf">PDF</option>
+                                <option value="xlsx">Excel</option>
+                            </select>
+                        </div>
+                    </div>
+                    {visibleReports.map((report) => (
                         <article className="report-card" key={report.id}>
                             <div className="report-card-icon" aria-hidden="true">
                                 {report.format === "pdf" ? "P" : "X"}
@@ -314,6 +342,7 @@ function Reports() {
                                 <button type="button" onClick={() => openReportPreview(report)} disabled={previewingReportId === report.id}>
                                     {previewingReportId === report.id ? "Loading…" : "Preview"}
                                 </button>
+                                <button type="button" onClick={() => downloadReport(report)} aria-label={`Download ${report.dataset_name} report`}>Download</button>
                                 {reportPendingDelete?.id === report.id ? (
                                     <div className="report-delete-confirmation" role="group" aria-label={`Confirm deletion of ${report.dataset_name} report`}>
                                         <span>Delete this stored report?</span>
@@ -328,6 +357,7 @@ function Reports() {
                             </div>
                         </article>
                     ))}
+                    {!visibleReports.length && <p className="reports-status">No reports match your search.</p>}
                 </section>
             ) : (
                 <section className="reports-empty" aria-label="No generated reports">

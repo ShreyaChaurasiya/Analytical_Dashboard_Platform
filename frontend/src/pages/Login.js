@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { apiRequest } from "../api/client";
+import Captcha from "../components/Captcha";
 
 function Login() {
     const navigate = useNavigate();
@@ -10,6 +11,8 @@ function Login() {
     const [showPassword, setShowPassword] = useState(false);
     const [error, setError] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [captchaToken, setCaptchaToken] = useState("");
+    const [captchaCode, setCaptchaCode] = useState("");
 
     async function handleSubmit(event) {
         event.preventDefault();
@@ -33,7 +36,7 @@ function Login() {
         try {
             const result = await apiRequest("/api/auth/login", {
                 method: "POST",
-                body: JSON.stringify({ username: identifier, password }),
+                body: JSON.stringify({ username: identifier, password, captcha_token: captchaToken, captcha_code: captchaCode }),
             });
             navigate("/login/otp", {
                 state: { challengeId: result.challenge_id, email: result.email },
@@ -86,6 +89,8 @@ function Login() {
                             </button>
                         </span>
                     </label>
+
+                    <Captcha code={captchaCode} onCodeChange={setCaptchaCode} onTokenChange={setCaptchaToken} />
 
                     {error && <p className="login-error" role="alert">{error}</p>}
 

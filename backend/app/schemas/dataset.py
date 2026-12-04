@@ -19,6 +19,8 @@ class DatasetSummary(BaseModel):
     column_count: int | None = None
     missing_cells: int | None = None
     version_number: int | None = None
+    folder_id: str | None = None
+    folder_name: str | None = None
 
 
 class DatasetDashboard(DatasetSummary):

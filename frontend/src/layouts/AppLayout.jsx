@@ -12,11 +12,12 @@ function AppLayout() {
 
     return (
         <div className={`layout${isDashboard ? " dashboard-layout" : ""}${isSettings ? " settings-layout-page" : ""}`}>
-            {!isDashboard && !isSettings && <Header variant="app" />}
+            {!isDashboard && <Header variant="app" />}
             <div className={`site-content-shell${hasWorkspaceSidebar ? " has-workspace-sidebar" : ""}`}>
-                {!hasWorkspaceSidebar && (
+                {isSettings && pathname === "/settings" && (
                     <PrimarySidebar
-                        includeSettingsCategories={pathname === "/settings"}
+                        includeMainNavigation={false}
+                        includeSettingsCategories
                     />
                 )}
                 <main id="main-content" className="layout-content"><Outlet /></main>

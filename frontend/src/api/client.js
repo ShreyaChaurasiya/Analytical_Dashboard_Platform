@@ -3,12 +3,32 @@ export const API_BASE_URL = process.env.REACT_APP_API_URL || "http://127.0.0.1:8
 function clearInvalidSession() {
     try {
         window.localStorage.removeItem("adp-access-token");
+        window.localStorage.removeItem("adp-refresh-token");
         window.localStorage.removeItem("adp-authenticated");
     } catch {
         // Continue by notifying the app even if browser storage is unavailable.
     }
     window.dispatchEvent(new Event("adp-auth-changed"));
     window.dispatchEvent(new Event("adp-session-expired"));
+}
+
+async function refreshAccessToken() {
+    const refreshToken = window.localStorage.getItem("adp-refresh-token");
+    if (!refreshToken) return null;
+
+    const response = await fetch(`${API_BASE_URL}/api/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+    });
+    if (!response.ok) return null;
+
+    const result = await response.json();
+    if (!result.access_token || !result.refresh_token) return null;
+    window.localStorage.setItem("adp-access-token", result.access_token);
+    window.localStorage.setItem("adp-refresh-token", result.refresh_token);
+    window.localStorage.setItem("adp-authenticated", "true");
+    return result.access_token;
 }
 
 export async function apiRequest(path, options = {}) {
@@ -34,6 +54,17 @@ export async function apiRequest(path, options = {}) {
             throw new Error("Could not connect to the backend. Check that the API server is running.");
         }
         throw error;
+    }
+
+    if (!response.ok && response.status === 401 && token && !path.endsWith("/auth/refresh")) {
+        const refreshedToken = await refreshAccessToken().catch(() => null);
+        if (refreshedToken) {
+            headers.set("Authorization", `Bearer ${refreshedToken}`);
+            response = await fetch(`${API_BASE_URL}${path}`, {
+                ...requestOptions,
+                headers,
+            });
+        }
     }
 
     const contentType = response.headers.get("content-type") || "";

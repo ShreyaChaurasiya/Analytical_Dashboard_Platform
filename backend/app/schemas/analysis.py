@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class AnalysisColumn(BaseModel):
@@ -22,6 +22,10 @@ class AnalysisResults(BaseModel):
     duplicate_rows: int
     columns: list[AnalysisColumn]
     correlations: dict[str, dict[str, float | None]]
+    date_column: str | None = None
+    measure_column: str | None = None
+    trend: list[dict[str, Any]] = Field(default_factory=list)
+    stacked_chart: dict[str, Any] | None = None
 
 
 class AnalysisResponse(BaseModel):

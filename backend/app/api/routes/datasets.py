@@ -1,7 +1,7 @@
 import asyncio
 import logging
 
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
@@ -104,6 +104,8 @@ async def preview_dataset(
 )
 async def upload_dataset(
     file: UploadFile = File(...),
+    folder_id: str | None = Form(default=None),
+    folder_name: str | None = Form(default=None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> DatasetDashboard:
@@ -139,6 +141,8 @@ async def upload_dataset(
         file_type=file_type,
         file_size=file_size,
         owner_id=current_user.id,
+        folder_id=folder_id[:80] if folder_id else None,
+        folder_name=folder_name[:255] if folder_name else None,
         status="uploaded",
     )
     version = DatasetVersion(
@@ -166,6 +170,8 @@ async def upload_dataset(
             column_count=None,
             missing_cells=None,
             version_number=version.version_number,
+            folder_id=dataset.folder_id,
+            folder_name=dataset.folder_name,
             headers=[],
             preview_rows=[],
         )

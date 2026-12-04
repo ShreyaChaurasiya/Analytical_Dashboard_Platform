@@ -1,7 +1,11 @@
 import { useState } from "react";
 import { NavLink } from "react-router-dom";
 
-function PrimarySidebar({ includeSettings = true, includeSettingsCategories = false }) {
+function PrimarySidebar({
+    includeSettings = true,
+    includeSettingsCategories = false,
+    includeMainNavigation = true,
+}) {
     const [isOpen, setIsOpen] = useState(true);
     const links = [
         { label: "Home", to: "/", end: true },
@@ -14,29 +18,33 @@ function PrimarySidebar({ includeSettings = true, includeSettingsCategories = fa
     return (
         <>
             <aside className={`workspace-sidebar site-primary-sidebar${isOpen ? "" : " is-collapsed"}`} aria-label="Main sidebar" aria-hidden={!isOpen}>
-                <div className="workspace-sidebar-header">
-                    <button
-                        className="workspace-hide-control"
-                        type="button"
-                        aria-label="Hide workspace"
-                        aria-expanded={isOpen}
-                        onClick={() => setIsOpen(false)}
-                    >
-                        ☰
-                    </button>
-                </div>
-                <nav className="site-primary-nav" aria-label="Main navigation">
-                    {links.map((link) => (
-                        <NavLink
-                            key={link.label}
-                            to={link.to}
-                            end={link.end}
-                            className={({ isActive }) => `workspace-nav-link${isActive ? " active" : ""}`}
+                {(includeMainNavigation || includeSettingsCategories) && (
+                    <div className="workspace-sidebar-header">
+                        <button
+                            className="workspace-hide-control"
+                            type="button"
+                            aria-label="Hide workspace"
+                            aria-expanded={isOpen}
+                            onClick={() => setIsOpen(false)}
                         >
-                            {link.label}
-                        </NavLink>
-                    ))}
-                </nav>
+                            ☰
+                        </button>
+                    </div>
+                )}
+                {includeMainNavigation && (
+                    <nav className="site-primary-nav" aria-label="Main navigation">
+                        {links.map((link) => (
+                            <NavLink
+                                key={link.label}
+                                to={link.to}
+                                end={link.end}
+                                className={({ isActive }) => `workspace-nav-link${isActive ? " active" : ""}`}
+                            >
+                                {link.label}
+                            </NavLink>
+                        ))}
+                    </nav>
+                )}
                 {includeSettingsCategories && (
                     <>
                         <div className="workspace-sidebar-divider" />
