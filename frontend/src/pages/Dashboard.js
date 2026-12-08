@@ -1282,7 +1282,7 @@ function SingleDatasetDashboard() {
                             <div className="dataset-columns-table-wrap"><table className="dataset-columns-table">
                                 <thead><tr><th scope="col">Column</th><th scope="col">Type</th><th scope="col">Unique</th><th scope="col">Missing</th></tr></thead>
                                 <tbody>{analysisColumns.map((column) => <tr key={column.name}>
-                                    <td>{column.name}</td><td><span className="dataset-type-pill">{column.inferred_type}</span></td><td>{formatValue(column.unique_count)}</td><td>{formatValue(column.missing_count)}</td>
+                                    <td>{column.name}</td><td><span className="dataset-type-pill">{column.inferred_type}{column.classification && column.classification !== column.inferred_type ? ` · ${column.classification}` : ""}</span></td><td>{formatValue(column.unique_count)}</td><td>{formatValue(column.missing_count)}</td>
                                 </tr>)}</tbody>
                             </table></div>
                         </article>}

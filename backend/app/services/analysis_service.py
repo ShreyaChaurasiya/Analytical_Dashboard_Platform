@@ -26,6 +26,29 @@ def _looks_like_identifier_name(name: str) -> bool:
     )
 
 
+def _semantic_classification(name: str, values: pd.Series, inferred_type: str) -> str:
+    """Add dashboard-oriented meaning without changing the base inferred type."""
+    lowered_name = str(name).strip().casefold().replace(" ", "_")
+    text = values.astype(str).str.strip().str.casefold()
+    identifier_terms = ("id", "uuid", "guid", "hash", "key", "identifier", "code")
+    if _looks_like_identifier_name(name):
+        return "identifier"
+    if any(term in lowered_name for term in ("currency", "amount", "revenue", "sales", "price", "cost", "profit", "income")):
+        return "currency"
+    if any(term in lowered_name for term in ("percent", "percentage", "rate", "ratio")) or (
+        len(text) and text.str.endswith("%").all()
+    ):
+        return "percentage"
+    if any(term in lowered_name for term in ("duration", "elapsed", "time_taken", "latency", "seconds", "minutes", "hours")):
+        return "duration"
+    if any(term in lowered_name for term in ("country", "state", "province", "city", "latitude", "longitude", "postal", "zipcode", "zip_code")):
+        return "geographic"
+    ordinal_levels = {"very low", "low", "medium", "high", "very high", "poor", "fair", "good", "excellent", "small", "medium", "large"}
+    if inferred_type == "categorical" and len(text) >= 2 and text.nunique() <= 7 and set(text.unique()).issubset(ordinal_levels):
+        return "ordinal"
+    return inferred_type
+
+
 def _column_type(series: pd.Series) -> tuple[str, pd.Series | None]:
     values = series.loc[~_missing_mask(series)]
     if values.empty:
@@ -59,6 +82,7 @@ def analyze_dataframe(data: pd.DataFrame) -> dict:
         missing_cells += missing_count
         non_missing = series.loc[~missing_mask]
         inferred_type, numeric = _column_type(series)
+        classification = _semantic_classification(column, non_missing, inferred_type)
 
         if inferred_type == "datetime":
             datetime_data[str(column)] = pd.to_datetime(
@@ -104,6 +128,7 @@ def analyze_dataframe(data: pd.DataFrame) -> dict:
             {
                 "name": str(column),
                 "inferred_type": inferred_type,
+                "classification": classification,
                 "missing_count": missing_count,
                 "unique_count": int(non_missing.nunique()),
                 "statistics": statistics,
