@@ -134,6 +134,20 @@ async def upload_dataset(
             detail="The uploaded file could not be stored.",
         ) from error
 
+    preview = None
+    if file_size <= MAX_PREVIEW_SIZE:
+        try:
+            preview = parse_delimited_file(stored_path.read_bytes(), file_type)
+        except (OSError, ValueError) as error:
+            try:
+                stored_path.unlink(missing_ok=True)
+            except OSError:
+                logger.exception("Could not remove invalid uploaded file.")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="The uploaded dataset is invalid or could not be parsed.",
+            ) from error
+
     dataset = Dataset(
         name=original_filename,
         original_filename=original_filename,
@@ -143,15 +157,15 @@ async def upload_dataset(
         owner_id=current_user.id,
         folder_id=folder_id[:80] if folder_id else None,
         folder_name=folder_name[:255] if folder_name else None,
-        status="uploaded",
+        status="ready" if preview else "uploaded",
     )
     version = DatasetVersion(
         version_number=1,
         file_path=str(stored_path),
-        row_count=None,
-        column_count=None,
-        missing_cells=None,
-        status="uploaded",
+        row_count=preview.row_count if preview else None,
+        column_count=preview.column_count if preview else None,
+        missing_cells=preview.missing_cells if preview else None,
+        status="ready" if preview else "uploaded",
     )
     dataset.versions.append(version)
     db.add(dataset)
@@ -166,14 +180,14 @@ async def upload_dataset(
             file_size=dataset.file_size,
             status=dataset.status,
             created_at=dataset.created_at,
-            row_count=None,
-            column_count=None,
-            missing_cells=None,
+            row_count=version.row_count,
+            column_count=version.column_count,
+            missing_cells=version.missing_cells,
             version_number=version.version_number,
             folder_id=dataset.folder_id,
             folder_name=dataset.folder_name,
-            headers=[],
-            preview_rows=[],
+            headers=preview.headers if preview else [],
+            preview_rows=preview.preview_rows if preview else [],
         )
         db.commit()
     except SQLAlchemyError as error:

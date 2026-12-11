@@ -556,6 +556,11 @@ function SingleDatasetDashboard() {
     const [error, setError] = useState("");
     const [refreshKey, setRefreshKey] = useState(0);
     const [analysisMessage, setAnalysisMessage] = useState("");
+    const [analysisFilters, setAnalysisFilters] = useState({});
+    const [filterMessage, setFilterMessage] = useState("");
+    const [manualChartConfig, setManualChartConfig] = useState({ dimension: "", measure: "", aggregation: "sum", chart_type: "bar" });
+    const [manualChart, setManualChart] = useState(null);
+    const [manualChartMessage, setManualChartMessage] = useState("");
     const [isWorkspaceOpen, setIsWorkspaceOpen] = useState(true);
     const [isDownloadOpen, setIsDownloadOpen] = useState(false);
     const [isExportingSummary, setIsExportingSummary] = useState(false);
@@ -655,6 +660,10 @@ function SingleDatasetDashboard() {
             setDashboardLayout(null);
             setLayoutDraft(null);
             setAnalysisMessage("");
+            setAnalysisFilters({});
+            setFilterMessage("");
+            setManualChart(null);
+            setManualChartMessage("");
             try {
                 const token = window.localStorage.getItem("adp-access-token");
                 const [result, latestAnalysis, savedLayout] = await Promise.all([
@@ -792,6 +801,8 @@ function SingleDatasetDashboard() {
     const detectedMeasure = analysis?.results?.measure_column
         ? analysisColumns.find((column) => column.name === analysis.results.measure_column)
         : null;
+    const targetSummary = analysis?.results?.target || null;
+    const segmentCharts = analysis?.results?.segment_charts || [];
     const selectedMetrics = analysis ? [
         {
             label: detectedMeasure ? `${formatColumnName(detectedMeasure.name)} total` : "Records analyzed",
@@ -1010,6 +1021,55 @@ function SingleDatasetDashboard() {
         }
     };
 
+    const applyAnalysisFilters = async () => {
+        if (datasetFilter === "all") return;
+        setFilterMessage("");
+        try {
+            const result = await apiRequest(
+                `/api/analysis/datasets/${encodeURIComponent(datasetFilter)}/analysis/query`,
+                {
+                    method: "POST",
+                    token: window.localStorage.getItem("adp-access-token"),
+                    body: JSON.stringify({ filters: analysisFilters }),
+                },
+            );
+            setAnalysis((current) => current ? { ...current, results: result } : current);
+            setFilterMessage("Filters applied to the dashboard.");
+        } catch (filterError) {
+            setFilterMessage(filterError.message || "The selected filters could not be applied.");
+        }
+    };
+
+    const resetAnalysisFilters = async () => {
+        setAnalysisFilters({});
+        if (datasetFilter !== "all") {
+            const result = await apiRequest(
+                `/api/analysis/datasets/${encodeURIComponent(datasetFilter)}/analysis`,
+                { token: window.localStorage.getItem("adp-access-token") },
+            );
+            setAnalysis((current) => current ? { ...current, results: result.results } : current);
+            setFilterMessage("Filters reset.");
+        }
+    };
+
+    const createManualChart = async () => {
+        if (datasetFilter === "all" || !manualChartConfig.dimension) return;
+        setManualChartMessage("");
+        try {
+            const chart = await apiRequest(
+                `/api/analysis/datasets/${encodeURIComponent(datasetFilter)}/analysis/chart`,
+                {
+                    method: "POST",
+                    token: window.localStorage.getItem("adp-access-token"),
+                    body: JSON.stringify({ ...manualChartConfig, measure: manualChartConfig.measure || null }),
+                },
+            );
+            setManualChart(chart);
+        } catch (chartError) {
+            setManualChartMessage(chartError.message || "The custom chart could not be created.");
+        }
+    };
+
     useEffect(() => {
         if (
             !location.state?.uploadSummary
@@ -1215,6 +1275,18 @@ function SingleDatasetDashboard() {
                     <div><span>Analysis scope</span><strong>{formatValue(analysis.results.row_count)} records · {formatValue(analysis.results.column_count)} fields</strong></div>
                 </section>}
 
+                {analysis && targetSummary && <section className="outcome-dashboard" aria-label="Outcome dashboard">
+                    <div className="outcome-header"><p className="dashboard-eyebrow">GENERATED ANALYTICAL DASHBOARD</p><h2>{formatColumnName(targetSummary.column)} analysis</h2><p>{formatValue(analysis.results.row_count)} records. Bars show the share of each group recorded as {targetSummary.positive_label.toLowerCase()}.</p></div>
+                    <div className="outcome-kpi-grid">
+                        <article><span>Records</span><strong>{formatValue(analysis.results.row_count)}</strong><small>in current selection</small></article>
+                        <article><span>{formatColumnName(targetSummary.column)} rate</span><strong>{targetSummary.positive_rate}%</strong><small>{formatValue(targetSummary.positive_count)} records</small></article>
+                        <article><span>Average {analysis.results.supporting_metrics?.average?.column ? formatColumnName(analysis.results.supporting_metrics.average.column) : "value"}</span><strong>{analysis.results.supporting_metrics?.average?.value !== undefined ? formatValue(analysis.results.supporting_metrics.average.value) : "—"}</strong><small>from current data</small></article>
+                        <article><span>Median {analysis.results.supporting_metrics?.median?.column ? formatColumnName(analysis.results.supporting_metrics.median.column) : "value"}</span><strong>{analysis.results.supporting_metrics?.median?.value !== undefined ? formatValue(analysis.results.supporting_metrics.median.value) : "—"}</strong><small>{analysisQualityScore === null ? "quality unavailable" : `${analysisQualityScore}% complete`}</small></article>
+                    </div>
+                    {analysis.results.analytical_warnings?.map((warning) => <div className="outcome-warning" role="note" key={warning}>{warning}</div>)}
+                    <div className="outcome-segment-grid">{segmentCharts.map((chart) => <article className="outcome-segment-card" key={chart.dimension}><h3>{chart.title}</h3><p>{chart.subtitle}</p><div className="outcome-bar-list">{chart.points.map((point) => <div className="outcome-bar-row" key={point.label}><span className="outcome-label" title={point.label}>{point.label}</span><span className="outcome-track"><span style={{ width: `${Math.max(1, point.rate)}%` }} /></span><strong>{point.rate}%</strong><small>{formatValue(point.count)}</small></div>)}</div><div className="outcome-average-line" style={{ left: `${targetSummary.positive_rate}%` }} /></article>)}</div>
+                </section>}
+
                 {analysis ? (
                     <div className="workspace-content-grid dataset-dashboard-grid">
                         {trend.length > 0 && <article className="dashboard-panel dataset-chart-panel dashboard-trend-panel">
@@ -1290,9 +1362,44 @@ function SingleDatasetDashboard() {
                             <div className="panel-heading"><div><h2>Relationships between measures</h2><p>How numeric fields move together.</p></div></div>
                             <CorrelationHeatmap correlations={analysis.results.correlations} />
                         </article>}
+                        {(analysisView === "overview" || analysisView === "summary") && <article className="dashboard-panel dataset-chart-panel">
+                            <div className="panel-heading"><div><h2>Build a chart</h2><p>Choose fields from this dataset to create a custom chart.</p></div></div>
+                            <div className="dashboard-filter-grid">
+                                <label>Dimension<select value={manualChartConfig.dimension} onChange={(event) => setManualChartConfig((current) => ({ ...current, dimension: event.target.value }))}><option value="">Choose a column</option>{analysisColumns.filter((column) => column.inferred_type !== "empty").map((column) => <option key={column.name} value={column.name}>{column.name}</option>)}</select></label>
+                                <label>Measure<select value={manualChartConfig.measure} onChange={(event) => setManualChartConfig((current) => ({ ...current, measure: event.target.value }))}><option value="">Count records</option>{analysisColumns.filter((column) => column.inferred_type === "numeric").map((column) => <option key={column.name} value={column.name}>{column.name}</option>)}</select></label>
+                                <label>Aggregation<select value={manualChartConfig.aggregation} onChange={(event) => setManualChartConfig((current) => ({ ...current, aggregation: event.target.value }))}><option value="sum">Sum</option><option value="average">Average</option><option value="count">Count</option><option value="min">Minimum</option><option value="max">Maximum</option></select></label>
+                                <label>Chart type<select value={manualChartConfig.chart_type} onChange={(event) => setManualChartConfig((current) => ({ ...current, chart_type: event.target.value }))}><option value="bar">Bar</option><option value="line">Line</option><option value="area">Area</option><option value="pie">Pie</option><option value="donut">Donut</option><option value="scatter">Scatter</option><option value="histogram">Histogram</option></select></label>
+                            </div>
+                            <div className="dashboard-filter-actions"><button className="workspace-secondary-button" type="button" onClick={createManualChart} disabled={!manualChartConfig.dimension}>Create chart</button>{manualChartMessage && <span>{manualChartMessage}</span>}</div>
+                            {manualChart && <div className="dataset-chart-bars" aria-label={`Custom ${manualChart.chart_type} chart`}>
+                                {manualChart.points.map((point) => <div className="dataset-chart-row" key={point.label}><span className="dataset-chart-label" title={point.label}>{point.label}</span><span className="dataset-chart-track"><span className="dataset-chart-bar" style={{ width: `${Math.max(2, point.value / Math.max(1, ...manualChart.points.map((item) => item.value)) * 100)}%` }} /></span><strong>{formatValue(point.value)}</strong></div>)}
+                            </div>}
+                        </article>}
+                        {(analysisView === "overview" || analysisView === "summary") && <article className="dashboard-panel dataset-chart-panel">
+                            <div className="panel-heading"><div><h2>Dashboard filters</h2><p>Refine every generated metric using filters derived from this dataset.</p></div></div>
+                            <div className="dashboard-filter-grid">
+                                {(analysis.results.filters || []).map((filter) => {
+                                    const value = analysisFilters[filter.column];
+                                    if (filter.type === "multiselect") return <label key={filter.column}>{formatColumnName(filter.column)}<select multiple value={value || []} onChange={(event) => setAnalysisFilters((current) => ({ ...current, [filter.column]: [...event.target.selectedOptions].map((option) => option.value) }))}>{filter.options.map((option) => <option key={option} value={option}>{option}</option>)}</select></label>;
+                                    if (filter.type === "numeric_range") return <label key={filter.column}>{formatColumnName(filter.column)}<input type="number" min={filter.minimum} max={filter.maximum} value={value?.min ?? ""} placeholder={`${filter.minimum}–${filter.maximum}`} onChange={(event) => setAnalysisFilters((current) => ({ ...current, [filter.column]: { ...(current[filter.column] || {}), min: event.target.value } }))} /></label>;
+                                    return <label key={filter.column}>{formatColumnName(filter.column)}<input type="date" value={value?.start || ""} onChange={(event) => setAnalysisFilters((current) => ({ ...current, [filter.column]: { ...(current[filter.column] || {}), start: event.target.value } }))} /></label>;
+                                })}
+                            </div>
+                            <div className="dashboard-filter-actions"><button className="workspace-secondary-button" type="button" onClick={applyAnalysisFilters}>Apply filters</button><button className="workspace-secondary-button" type="button" onClick={resetAnalysisFilters}>Reset</button>{filterMessage && <span>{filterMessage}</span>}</div>
+                        </article>}
+                        {(analysisView === "overview" || analysisView === "summary") && <article className="dashboard-panel dataset-chart-panel">
+                            <div className="panel-heading"><div><h2>Recommended analysis</h2><p>Charts selected from the detected data types and available relationships.</p></div></div>
+                            {analysis.results.chart_recommendations?.length ? (
+                                <ul className="dataset-recommendation-list">
+                                    {analysis.results.chart_recommendations.map((recommendation) => <li key={`${recommendation.chart_type}-${recommendation.title}`}><strong>{recommendation.title}</strong><span>{formatColumnName(recommendation.chart_type)} · {recommendation.aggregation || "descriptive"}</span></li>)}
+                                </ul>
+                            ) : <p className="dataset-chart-empty">There are not enough compatible fields for an automatic chart recommendation.</p>}
+                            {analysis.results.filters?.length > 0 && <p className="dataset-chart-caption">Available filters: {analysis.results.filters.map((filter) => filter.column).join(", ")}</p>}
+                        </article>}
                         {visibleWidgets.has("insights") && <article className="dashboard-panel dataset-insight-panel">
                             <div className="panel-heading"><div><h2>Key findings for {dataset?.name || "this dataset"}</h2><p>Plain-language highlights from the analysis</p></div><Link to="/reports" className="panel-link">Create a report</Link></div>
                             <ul>
+                                {(analysis.results.insights || []).map((insight) => <li key={`${insight.kind}-${insight.column || insight.text}`}><strong>{insight.kind === "quality" ? "Data quality" : "Finding"}:</strong> {insight.text}</li>)}
                                 <li><strong>{analysis.results.row_count.toLocaleString()}</strong> rows across <strong>{analysis.results.column_count}</strong> columns.</li>
                                 {selectedDistributionColumn?.top_values?.[0] && <li><strong>{selectedDistributionColumn.top_values[0].value}</strong> is the most common value in <strong>{selectedDistributionColumn.name}</strong> ({formatValue(selectedDistributionColumn.top_values[0].count)} records).</li>}
                                 {selectedNumericColumn?.statistics && <li><strong>{selectedNumericColumn.name}</strong> ranges from {formatValue(selectedNumericColumn.statistics.minimum)} to {formatValue(selectedNumericColumn.statistics.maximum)}; its average is {formatValue(selectedNumericColumn.statistics.mean)}.</li>}

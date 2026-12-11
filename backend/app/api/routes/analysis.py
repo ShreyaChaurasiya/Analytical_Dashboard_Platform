@@ -11,8 +11,8 @@ from app.models.analysis import Analysis
 from app.models.dataset import Dataset
 from app.models.quality_issue import QualityIssue
 from app.models.user import User
-from app.schemas.analysis import AnalysisResponse
-from app.services.analysis_service import analyze_dataframe
+from app.schemas.analysis import AnalysisFilterRequest, AnalysisResponse, AnalysisResults, ManualChartRequest
+from app.services.analysis_service import analyze_dataframe, build_manual_chart, filter_dataframe
 from app.services.dataset_service import get_owned_dataset, latest_version
 from app.services.quality_service import find_quality_issues
 from app.services.storage_service import get_dataset_file_path
@@ -68,8 +68,21 @@ def start_analysis(
         )
 
     dataframe = _load_dataframe(dataset, version.file_path)
-    results = analyze_dataframe(dataframe)
-    issues = find_quality_issues(dataframe)
+    try:
+        results = analyze_dataframe(dataframe)
+        issues = find_quality_issues(dataframe)
+    except (ValueError, TypeError) as error:
+        logger.exception("Could not analyze dataset %s.", dataset.id)
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="The dataset could not be analyzed. Check that it contains usable structured data.",
+        ) from error
+
+    version.row_count = results["row_count"]
+    version.column_count = results["column_count"]
+    version.missing_cells = results["missing_cells"]
+    version.status = "analyzed"
+    dataset.status = "analyzed"
     analysis = Analysis(
         dataset_id=dataset.id,
         dataset_version_id=version.id,
@@ -120,3 +133,46 @@ def get_latest_analysis(
     if analysis is None:
         return None
     return _analysis_response(db, analysis)
+
+
+@router.post(
+    "/datasets/{dataset_id}/analysis/query",
+    response_model=AnalysisResults,
+)
+def query_analysis(
+    dataset_id: int,
+    request: AnalysisFilterRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> AnalysisResults:
+    dataset = get_owned_dataset(db, dataset_id, current_user.id)
+    version = latest_version(dataset)
+    if version is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Upload a dataset version before querying analysis.")
+    dataframe = _load_dataframe(dataset, version.file_path)
+    try:
+        filtered = filter_dataframe(dataframe, request.filters)
+        return AnalysisResults.model_validate(analyze_dataframe(filtered))
+    except (KeyError, TypeError, ValueError) as error:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)) from error
+
+
+@router.post(
+    "/datasets/{dataset_id}/analysis/chart",
+    response_model=dict,
+)
+def create_manual_chart(
+    dataset_id: int,
+    request: ManualChartRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    dataset = get_owned_dataset(db, dataset_id, current_user.id)
+    version = latest_version(dataset)
+    if version is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Upload a dataset version before creating a chart.")
+    dataframe = _load_dataframe(dataset, version.file_path)
+    try:
+        return build_manual_chart(dataframe, request.dimension, request.measure, request.aggregation, request.chart_type)
+    except (KeyError, TypeError, ValueError) as error:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)) from error

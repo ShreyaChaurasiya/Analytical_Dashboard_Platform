@@ -9,9 +9,12 @@ from pydantic import BaseModel, Field
 class AnalysisColumn(BaseModel):
     name: str
     inferred_type: str
+    classification: str | None = None
     missing_count: int
+    missing_percentage: float = 0
     unique_count: int
     statistics: dict[str, float] | None = None
+    histogram: list[dict[str, Any]] | None = None
     top_values: list[dict[str, Any]]
 
 
@@ -26,6 +29,14 @@ class AnalysisResults(BaseModel):
     measure_column: str | None = None
     trend: list[dict[str, Any]] = Field(default_factory=list)
     stacked_chart: dict[str, Any] | None = None
+    chart_recommendations: list[dict[str, Any]] = Field(default_factory=list)
+    filters: list[dict[str, Any]] = Field(default_factory=list)
+    insights: list[dict[str, Any]] = Field(default_factory=list)
+    dataset_summary: str | None = None
+    target: dict[str, Any] | None = None
+    segment_charts: list[dict[str, Any]] = Field(default_factory=list)
+    analytical_warnings: list[str] = Field(default_factory=list)
+    supporting_metrics: dict[str, Any] = Field(default_factory=dict)
 
 
 class AnalysisResponse(BaseModel):
@@ -35,3 +46,14 @@ class AnalysisResponse(BaseModel):
     created_at: datetime
     quality_issue_count: int
     results: AnalysisResults
+
+
+class AnalysisFilterRequest(BaseModel):
+    filters: dict[str, Any] = Field(default_factory=dict)
+
+
+class ManualChartRequest(BaseModel):
+    dimension: str = Field(min_length=1, max_length=255)
+    measure: str | None = Field(default=None, max_length=255)
+    aggregation: str = Field(default="sum", pattern="^(sum|average|count|min|max)$")
+    chart_type: str = Field(default="bar", pattern="^(bar|line|area|pie|donut|scatter|histogram)$")
