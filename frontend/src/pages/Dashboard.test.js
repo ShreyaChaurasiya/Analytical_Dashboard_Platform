@@ -84,11 +84,23 @@ test("uses dataset features for a non-outcome dashboard and keeps controls avail
                 dimension: "region",
                 title: "Region",
                 subtitle: "Average revenue by group",
+                dimension_type: "categorical",
                 measure_column: "revenue",
                 aggregation: "mean",
                 points: [
                     { label: "North", value: 12, count: 1 },
                     { label: "South", value: 18, count: 1 },
+                ],
+            }, {
+                dimension: "age",
+                title: "Age",
+                subtitle: "Average revenue across age ranges",
+                dimension_type: "numeric_range",
+                measure_column: "revenue",
+                aggregation: "mean",
+                points: [
+                    { label: "(18, 30]", value: 12, count: 1 },
+                    { label: "(30, 45]", value: 18, count: 1 },
                 ],
             }],
         },
@@ -130,6 +142,7 @@ test("uses dataset features for a non-outcome dashboard and keeps controls avail
     expect(screen.getByRole("heading", { name: "Monthly sales dashboard" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Revenue summary", level: 3 })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Region" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Age" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Findings to review" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Outcome dashboard" })).not.toBeInTheDocument();
     const dashboardControls = container.querySelector(".dashboard-controls-grid");
@@ -137,6 +150,15 @@ test("uses dataset features for a non-outcome dashboard and keeps controls avail
     expect(dashboardControls.compareDocumentPosition(firstFeatureCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Dashboard filters" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Build a chart" })).toBeInTheDocument();
+    const regionChartType = screen.getByLabelText("Region chart type");
+    expect(regionChartType).toHaveValue("bar");
+    expect(regionChartType.querySelector('option[value="column"]')).toBeInTheDocument();
+    fireEvent.change(regionChartType, { target: { value: "column" } });
+    expect(screen.getByRole("img", { name: "Region column chart of average Revenue" })).toBeInTheDocument();
+    const ageChartType = screen.getByLabelText("Age chart type");
+    expect(ageChartType.querySelector('option[value="line"]')).toBeInTheDocument();
+    fireEvent.change(ageChartType, { target: { value: "line" } });
+    expect(screen.getByRole("img", { name: "Age line chart of average Revenue" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Category breakdown" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Numeric summary" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Relationships between measures" })).not.toBeInTheDocument();
@@ -210,6 +232,12 @@ test("renders field-specific cards for a categorical-only dataset", async () => 
     expect(screen.getByRole("heading", { name: "Build a chart" })).toBeInTheDocument();
     expect(screen.getByLabelText("Dimension")).toHaveValue("Region");
     expect(screen.queryByRole("option", { name: "CustomerID" })).not.toBeInTheDocument();
+    const regionChartType = screen.getByLabelText("Region chart type");
+    expect(regionChartType.querySelector('option[value="pie"]')).toBeInTheDocument();
+    fireEvent.change(regionChartType, { target: { value: "pie" } });
+    expect(screen.getByRole("img", { name: "Pie chart showing category shares for Region" })).toBeInTheDocument();
+    fireEvent.change(regionChartType, { target: { value: "donut" } });
+    expect(screen.getByRole("img", { name: "Donut chart showing category shares for Region" })).toBeInTheDocument();
 });
 
 test("keeps dashboard controls available and applies filters and custom charts", async () => {

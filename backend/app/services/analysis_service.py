@@ -265,6 +265,7 @@ def _build_measure_segment_charts(
             grouped = frame.groupby("label", sort=False)["measure"].agg(["mean", "count"])
             grouped = grouped.sort_values("mean", ascending=False).head(8)
             subtitle = f"Average {measure_column} by group"
+            dimension_type = "categorical"
         elif (
             column["inferred_type"] == "numeric"
             and column["unique_count"] > 6
@@ -281,6 +282,7 @@ def _build_measure_segment_charts(
             frame = pd.DataFrame({"label": bins, "measure": measure}).dropna()
             grouped = frame.groupby("label", sort=True, observed=True)["measure"].agg(["mean", "count"])
             subtitle = f"Average {measure_column} across {name} ranges"
+            dimension_type = "numeric_range"
         else:
             continue
 
@@ -290,6 +292,7 @@ def _build_measure_segment_charts(
             "dimension": name,
             "title": name.replace("_", " ").title(),
             "subtitle": subtitle,
+            "dimension_type": dimension_type,
             "measure_column": measure_column,
             "aggregation": "mean",
             "points": [

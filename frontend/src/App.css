@@ -3970,6 +3970,21 @@ html[data-adp-contrast="high"] .site-header .site-header-navigation a { border: 
 .generic-record-total strong { color: #1b8062; font-size: clamp(18px, 2vw, 25px); }
 .generic-record-total span { color: #287c74; font-size: 10px; font-weight: 700; text-transform: uppercase; }
 .generic-measure-value { display: grid; width: 86px; height: 86px; flex: 0 0 86px; place-items: center; border-radius: 50%; background: #e3f7f3; color: #1b8062; font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.generic-segment-chart-controls { display: flex; flex: 0 0 auto; align-items: flex-end; gap: 8px; }
+.generic-column-chart { display: flex; height: 220px; gap: 10px; margin-top: 12px; overflow-x: auto; }
+.generic-column-item { display: flex; min-width: 62px; flex: 1 0 62px; flex-direction: column; align-items: center; gap: 5px; }
+.generic-column-item strong { color: #1b304b; font-size: 10px; white-space: nowrap; }
+.generic-column-track { display: flex; width: 100%; min-height: 55px; flex: 1; align-items: flex-end; overflow: hidden; border-radius: 5px 5px 0 0; background: #edf2f6; }
+.generic-column-track span { display: block; width: 100%; border-radius: 5px 5px 0 0; background: linear-gradient(180deg, #6c63df, #1fbaa8); }
+.generic-column-label { width: 100%; overflow: hidden; color: #63758b; font-size: 9px; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+.generic-column-item small { color: #718198; font-size: 9px; white-space: nowrap; }
+.generic-line-chart { margin-top: 12px; }
+.generic-line-chart svg { display: block; width: 100%; height: 170px; overflow: visible; }
+.generic-line-axis { stroke: #dce5eb; stroke-width: 1; }
+.generic-measure-line { fill: none; stroke: #2a9fa2; stroke-linecap: round; stroke-linejoin: round; stroke-width: 3; }
+.generic-measure-point { fill: #6c63df; stroke: #fff; stroke-width: 2; }
+.generic-line-labels { display: flex; justify-content: space-between; gap: 6px; }
+.generic-line-labels span { min-width: 0; flex: 1; overflow: hidden; color: #63758b; font-size: 8px; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
 .outcome-kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .outcome-kpi-grid article { min-width: 0; min-height: 82px; padding: 14px; }
 .outcome-kpi-grid span, .outcome-kpi-grid small { display: block; color: #617184; }
@@ -4018,6 +4033,7 @@ html[data-adp-theme="dark"] .outcome-class-counts strong,
 html[data-adp-theme="dark"] .outcome-kpi-grid strong,
 html[data-adp-theme="dark"] .generic-record-total strong,
 html[data-adp-theme="dark"] .generic-measure-value,
+html[data-adp-theme="dark"] .generic-column-item strong,
 html[data-adp-theme="dark"] .outcome-segment-card h3,
 html[data-adp-theme="dark"] .outcome-section-heading h3,
 html[data-adp-theme="dark"] .outcome-about-data h3,
@@ -4049,6 +4065,12 @@ html[data-adp-theme="dark"] .generic-record-total { background: #25342a; }
 html[data-adp-theme="dark"] .generic-measure-value { background: #25342a; }
 html[data-adp-theme="dark"] .outcome-explorer-controls select { border-color: #475b4a; background: #17211b; color: #e8efe9; }
 html[data-adp-theme="dark"] .outcome-label { color: #d7e2da; }
+html[data-adp-theme="dark"] .generic-column-label,
+html[data-adp-theme="dark"] .generic-column-item small,
+html[data-adp-theme="dark"] .generic-line-labels span { color: #b7c7bc; }
+html[data-adp-theme="dark"] .generic-column-track { background: #25342a; }
+html[data-adp-theme="dark"] .generic-line-axis { stroke: #475b4a; }
+html[data-adp-theme="dark"] .generic-measure-point { stroke: #1b2820; }
 html[data-adp-theme="dark"] .outcome-segment-benchmark { color: #b7c7bc; }
 html[data-adp-theme="dark"] .outcome-rate-gauge-track { stroke: #35463a; }
 html[data-adp-theme="dark"] .outcome-rate-gauge-number { fill: #e8efe9; }
@@ -4057,6 +4079,7 @@ html[data-adp-theme="dark"] .outcome-rate-gauge-label { fill: #b7c7bc; }
 @media (max-width: 560px) {
     .outcome-dashboard { padding: 16px; }
     .outcome-kpi-grid { grid-template-columns: 1fr 1fr; }
+    .generic-segment-chart-controls { align-items: flex-start; flex-direction: column; gap: 5px; }
     .outcome-explorer-controls { grid-template-columns: 1fr; }
     .outcome-explorer-result { align-items: flex-start; flex-direction: column; }
     .outcome-bar-row { grid-template-columns: minmax(60px, 1fr) minmax(48px, 1.3fr) 38px; gap: 6px; }

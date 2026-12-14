@@ -194,7 +194,11 @@ def get_latest_analysis(
         "feature_distribution_charts",
         "supporting_metrics",
     }
-    if not enriched_fields.issubset(analysis.results):
+    measure_segments_have_types = all(
+        "dimension_type" in chart
+        for chart in analysis.results.get("measure_segment_charts", [])
+    )
+    if not enriched_fields.issubset(analysis.results) or not measure_segments_have_types:
         version = latest_version(dataset)
         if version is not None and version.id == analysis.dataset_version_id:
             dataframe = _load_dataframe(dataset, version.file_path)

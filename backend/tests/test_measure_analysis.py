@@ -40,6 +40,8 @@ class MeasureAnalysisTests(unittest.TestCase):
         self.assertIn("NormalizedScore", charts_by_dimension)
         self.assertNotIn("KaggleTeamId", charts_by_dimension)
         self.assertNotIn("TeamName", charts_by_dimension)
+        self.assertEqual(charts_by_dimension["Division"]["dimension_type"], "categorical")
+        self.assertEqual(charts_by_dimension["NormalizedScore"]["dimension_type"], "numeric_range")
         division_values = {
             point["label"]: point["value"]
             for point in charts_by_dimension["Division"]["points"]

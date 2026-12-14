@@ -138,8 +138,8 @@ function DistributionChart({ column, chartType }) {
                         offset += length;
                         return circle;
                     })}
-                    {chartType === "donut" && <text x="80" y="77" textAnchor="middle" className="dataset-donut-total">{formatValue(total)}</text>}
-                    {chartType === "donut" && <text x="80" y="94" textAnchor="middle" className="dataset-donut-caption">records</text>}
+                    {chartType === "donut" && <text key="donut-total" x="80" y="77" textAnchor="middle" className="dataset-donut-total">{formatValue(total)}</text>}
+                    {chartType === "donut" && <text key="donut-caption" x="80" y="94" textAnchor="middle" className="dataset-donut-caption">records</text>}
                 </svg>
                 <ul className="dataset-chart-legend">
                     {values.map((item, index) => (
@@ -281,6 +281,68 @@ function NumericProfileChart({ column }) {
             })}
         </div>
     ) : <p className="dataset-chart-empty">No numeric statistics are available for this column.</p>;
+}
+
+function MeasureSegmentChart({ chart, chartType }) {
+    const points = chart?.points || [];
+    const values = points.map((point) => Number(point.value)).filter(Number.isFinite);
+    if (!points.length || !values.length) {
+        return <p className="dataset-chart-empty">No feature values are available for this comparison.</p>;
+    }
+
+    const minimum = Math.min(...values);
+    const maximum = Math.max(...values);
+    const range = maximum - minimum || 1;
+    const valueFor = (point) => Number(point.value);
+
+    if (chartType === "line" && chart.dimension_type === "numeric_range") {
+        const coordinates = points.map((point, index) => {
+            const x = points.length === 1 ? 300 : 40 + (index / (points.length - 1)) * 520;
+            const y = 150 - ((valueFor(point) - minimum) / range) * 112;
+            return { x, y };
+        });
+        return (
+            <div className="generic-line-chart">
+                <svg viewBox="0 0 600 180" role="img" aria-label={`${chart.title} line chart of average ${formatColumnName(chart.measure_column)}`}>
+                    <line x1="40" y1="150" x2="560" y2="150" className="generic-line-axis" />
+                    <polyline points={coordinates.map(({ x, y }) => `${x},${y}`).join(" ")} className="generic-measure-line" />
+                    {coordinates.map(({ x, y }, index) => <circle key={points[index].label} cx={x} cy={y} r="4" className="generic-measure-point" />)}
+                </svg>
+                <div className="generic-line-labels">{points.map((point) => <span key={point.label} title={point.label}>{point.label}</span>)}</div>
+            </div>
+        );
+    }
+
+    if (chartType === "column") {
+        return (
+            <div className="generic-column-chart" role="img" aria-label={`${chart.title} column chart of average ${formatColumnName(chart.measure_column)}`}>
+                {points.map((point) => {
+                    const height = maximum === minimum ? 100 : Math.max(3, ((valueFor(point) - minimum) / range) * 100);
+                    return <div className="generic-column-item" key={point.label}>
+                        <strong>{formatValue(valueFor(point))}</strong>
+                        <span className="generic-column-track"><span style={{ height: `${height}%` }} /></span>
+                        <span className="generic-column-label" title={point.label}>{point.label}</span>
+                        <small>{formatValue(point.count)} records</small>
+                    </div>;
+                })}
+            </div>
+        );
+    }
+
+    return (
+        <div className="outcome-bar-list" role="img" aria-label={`${chart.title} bar chart of average ${formatColumnName(chart.measure_column)}`}>
+            {points.map((point) => {
+                const value = valueFor(point);
+                const width = maximum === minimum ? 100 : Math.max(2, ((value - minimum) / range) * 100);
+                return <div className="outcome-bar-row generic-measure-bar-row" key={point.label}>
+                    <span className="outcome-label" title={point.label}>{point.label}</span>
+                    <span className="outcome-track"><span style={{ width: `${width}%` }} /></span>
+                    <strong>{formatValue(value)}</strong>
+                    <small>{formatValue(point.count)}{point.count < MIN_SEGMENT_SAMPLE_SIZE ? " · small sample" : ""}</small>
+                </div>;
+            })}
+        </div>
+    );
 }
 
 function TrendChart({ trend, measureColumn, chartType, onSelect }) {
@@ -660,6 +722,7 @@ function SingleDatasetDashboard() {
     const [analysisFilters, setAnalysisFilters] = useState({});
     const [filterMessage, setFilterMessage] = useState("");
     const [isApplyingFilters, setIsApplyingFilters] = useState(false);
+    const [featureChartTypes, setFeatureChartTypes] = useState({});
     const [manualChartConfig, setManualChartConfig] = useState({ dimension: "", measure: "", aggregation: "sum", chart_type: "bar" });
     const [manualChart, setManualChart] = useState(null);
     const [manualChartMessage, setManualChartMessage] = useState("");
@@ -1400,33 +1463,48 @@ function SingleDatasetDashboard() {
                             </div>
                         </div>
                         {measureSegmentCharts.length > 0 && <div className="outcome-segment-grid generic-measure-segment-grid">{measureSegmentCharts.map((chart) => {
-                            const values = chart.points.map((point) => Number(point.value)).filter(Number.isFinite);
-                            const minimum = Math.min(...values);
-                            const maximum = Math.max(...values);
+                            const chartKey = `${dataset?.id || datasetFilter}:${chart.dimension}`;
+                            const chartType = featureChartTypes[chartKey] || "bar";
                             return <article className="outcome-segment-card" key={chart.dimension}>
-                                <div className="outcome-segment-heading"><div><h3>{chart.title}</h3><p>{chart.subtitle}</p></div><span className="outcome-segment-benchmark">Overall average <strong>{formatValue(measureSummary?.mean)}</strong></span></div>
-                                <div className="outcome-bar-list">{chart.points.map((point) => {
-                                    const value = Number(point.value);
-                                    const width = maximum === minimum ? 100 : Math.max(2, ((value - minimum) / (maximum - minimum)) * 100);
-                                    return <div className="outcome-bar-row generic-measure-bar-row" key={point.label}>
-                                        <span className="outcome-label" title={point.label}>{point.label}</span>
-                                        <span className="outcome-track"><span style={{ width: `${width}%` }} /></span>
-                                        <strong>{formatValue(value)}</strong>
-                                        <small>{formatValue(point.count)}{point.count < MIN_SEGMENT_SAMPLE_SIZE ? " · small sample" : ""}</small>
-                                    </div>;
-                                })}</div>
+                                <div className="outcome-segment-heading">
+                                    <div><h3>{chart.title}</h3><p>{chart.subtitle}</p></div>
+                                    <div className="generic-segment-chart-controls">
+                                        <span className="outcome-segment-benchmark">Overall average <strong>{formatValue(measureSummary?.mean)}</strong></span>
+                                        <label className="dataset-chart-select">Chart
+                                            <select aria-label={`${chart.title} chart type`} value={chartType} onChange={(event) => setFeatureChartTypes((current) => ({ ...current, [chartKey]: event.target.value }))}>
+                                                <option value="bar">Bar</option>
+                                                <option value="column">Column</option>
+                                                {chart.dimension_type === "numeric_range" && <option value="line">Line</option>}
+                                            </select>
+                                        </label>
+                                    </div>
+                                </div>
+                                <MeasureSegmentChart chart={chart} chartType={chartType} />
                             </article>;
                         })}</div>}
                         {featureDistributionCharts.length > 0 && <div className="outcome-segment-grid generic-measure-segment-grid">{featureDistributionCharts.map((chart) => {
-                            const maximum = Math.max(1, ...chart.points.map((point) => Number(point.count)));
+                            const chartKey = `${dataset?.id || datasetFilter}:${chart.dimension}`;
+                            const chartType = featureChartTypes[chartKey] || "bar";
+                            const chartColumn = {
+                                name: chart.dimension,
+                                top_values: chart.points.map((point) => ({ value: point.label, count: point.count })),
+                            };
                             return <article className="outcome-segment-card" key={chart.dimension}>
-                                <div className="outcome-segment-heading"><div><h3>{chart.title}</h3><p>{chart.subtitle}</p></div><span className="outcome-segment-benchmark">Feature values <strong>{chart.points.length}</strong></span></div>
-                                <div className="outcome-bar-list">{chart.points.map((point) => <div className="outcome-bar-row generic-measure-bar-row" key={point.label}>
-                                    <span className="outcome-label" title={point.label}>{point.label}</span>
-                                    <span className="outcome-track"><span style={{ width: `${Math.max(2, (point.count / maximum) * 100)}%` }} /></span>
-                                    <strong>{formatValue(point.count)}</strong>
-                                    <small>{((point.count / Math.max(1, analysis.results.row_count)) * 100).toFixed(1)}% of records</small>
-                                </div>)}</div>
+                                <div className="outcome-segment-heading">
+                                    <div><h3>{chart.title}</h3><p>{chart.subtitle}</p></div>
+                                    <div className="generic-segment-chart-controls">
+                                        <span className="outcome-segment-benchmark">Feature values <strong>{chart.points.length}</strong></span>
+                                        <label className="dataset-chart-select">Chart
+                                            <select aria-label={`${chart.title} chart type`} value={chartType} onChange={(event) => setFeatureChartTypes((current) => ({ ...current, [chartKey]: event.target.value }))}>
+                                                <option value="bar">Bar</option>
+                                                <option value="column">Column</option>
+                                                <option value="pie">Pie</option>
+                                                <option value="donut">Donut</option>
+                                            </select>
+                                        </label>
+                                    </div>
+                                </div>
+                                <DistributionChart column={chartColumn} chartType={chartType} />
                             </article>;
                         })}</div>}
                         {measureSummary && measureSegmentCharts.length === 0 && measureSummaryColumn && <div className="outcome-segment-grid">
