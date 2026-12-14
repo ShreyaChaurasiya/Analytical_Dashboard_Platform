@@ -15,6 +15,21 @@ def _numeric_values(series: pd.Series) -> pd.Series:
     return pd.to_numeric(values, errors="coerce")
 
 
+def clean_dataframe(data: pd.DataFrame) -> pd.DataFrame:
+    """Return a cleaned working copy without modifying or dropping source records."""
+    cleaned = data.copy(deep=True)
+    text_columns = cleaned.select_dtypes(include=["object", "string", "category"]).columns
+    for column in text_columns:
+        cleaned[column] = cleaned[column].astype(object).map(
+            lambda value: (
+                value.strip() or pd.NA
+                if isinstance(value, str)
+                else value
+            )
+        )
+    return cleaned
+
+
 def filter_dataframe(data: pd.DataFrame, filters: dict[str, object]) -> pd.DataFrame:
     """Apply validated, dataset-independent dashboard filters."""
     filtered = data.copy()
@@ -37,7 +52,12 @@ def filter_dataframe(data: pd.DataFrame, filters: dict[str, object]) -> pd.DataF
                 if selection.get("start"):
                     filtered = filtered[dates >= pd.to_datetime(selection["start"], utc=True)]
                 if selection.get("end"):
-                    filtered = filtered[dates <= pd.to_datetime(selection["end"], utc=True)]
+                    end_value = selection["end"]
+                    end_date = pd.to_datetime(end_value, utc=True)
+                    if isinstance(end_value, str) and len(end_value.strip()) == 10:
+                        filtered = filtered[dates < end_date + pd.Timedelta(days=1)]
+                    else:
+                        filtered = filtered[dates <= end_date]
         else:
             filtered = filtered[series.astype(str) == str(selection)]
     if filtered.empty:
@@ -124,10 +144,16 @@ def _is_identifier(name: str, series: pd.Series) -> bool:
     return len(values) > 0 and values.nunique(dropna=True) == len(values) and len(values) >= 20
 
 
-def _build_filters(data: pd.DataFrame, columns: list[dict]) -> list[dict]:
+def _build_filters(
+    data: pd.DataFrame,
+    columns: list[dict],
+    excluded_columns: set[str] | None = None,
+) -> list[dict]:
     filters = []
     for column in columns:
         name = column["name"]
+        if name in (excluded_columns or set()):
+            continue
         series = data[name]
         if column["classification"] in {"categorical", "boolean", "ordinal", "geographic"} and 2 <= column["unique_count"] <= 50:
             filters.append({"column": name, "type": "multiselect", "options": [item["value"] for item in column["top_values"] if item["value"] != "Other values"]})
@@ -427,7 +453,11 @@ def analyze_dataframe(data: pd.DataFrame) -> dict:
             "class_counts": {str(key): int(value) for key, value in target_values.value_counts().items()},
         }
         segment_charts, analytical_warnings = _build_segment_charts(data, columns, target_column, positive_label)
-    filters = _build_filters(data, columns)
+    filters = _build_filters(
+        data,
+        columns,
+        excluded_columns={target_column} if target_column else None,
+    )
     recommendations = _recommend_charts(columns, date_column, measure_column, correlations)
     insights = _build_insights(data, columns, measure_column, date_column, int(data.duplicated().sum()), missing_cells)
     return {

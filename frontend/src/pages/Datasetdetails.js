@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { analyzeDatasetInBackground } from "../api/analysis";
 import { apiRequest } from "../api/client";
 
 function Datasetdetails() {
@@ -39,15 +40,12 @@ function Datasetdetails() {
         setError("");
         setMessage("");
         try {
-            const result = await apiRequest(
-                `/api/analysis/datasets/${encodeURIComponent(datasetId)}/analysis`,
-                {
-                    method: "POST",
-                    token: window.localStorage.getItem("adp-access-token"),
-                },
+            const result = await analyzeDatasetInBackground(
+                datasetId,
+                window.localStorage.getItem("adp-access-token"),
             );
-            setAnalysis(result);
-            setMessage(`Analysis complete. ${result.quality_issue_count} quality finding${result.quality_issue_count === 1 ? "" : "s"} detected.`);
+            setAnalysis(result.analysis);
+            setMessage(`Analysis complete. ${result.issues.length} quality finding${result.issues.length === 1 ? "" : "s"} detected.`);
         } catch (analysisError) {
             setError(analysisError.message || "The dataset could not be analyzed.");
         } finally {
@@ -86,7 +84,7 @@ function Datasetdetails() {
 
                     <section className="dataset-detail-actions" aria-label="Dataset actions">
                         <button className="workspace-primary-button" type="button" onClick={runAnalysis} disabled={isAnalyzing}>
-                            {isAnalyzing ? "Analyzing…" : "Run analysis"}
+                            Run analysis
                         </button>
                         {analysis && (
                             <>

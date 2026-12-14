@@ -12,6 +12,8 @@ DashboardWidget = Literal[
     "missing-values",
     "column-overview",
     "insights",
+    "data-quality",
+    # Keep accepting saved layouts created before the quality panel replaced correlations.
     "correlations",
 ]
 

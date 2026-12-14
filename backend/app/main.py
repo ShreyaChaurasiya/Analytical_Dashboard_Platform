@@ -7,6 +7,7 @@ from app.api.routes.auth import router as auth_router
 from app.api.routes.datasets import router as datasets_router
 from app.api.routes.dashboard import router as dashboard_router
 from app.api.routes.analysis import router as analysis_router
+from app.api.routes.jobs import router as jobs_router
 from app.api.routes.quality import router as quality_router
 from app.api.routes.reports import router as reports_router
 from app.api.routes.settings import router as settings_router
@@ -18,6 +19,7 @@ from app.models.dataset_version import DatasetVersion  # noqa: F401 - registers 
 from app.models.dashboard_export import DashboardExport  # noqa: F401 - registers the table model
 from app.models.email_change_challenge import EmailChangeChallenge  # noqa: F401 - registers the table model
 from app.models.login_challenge import LoginChallenge # noqa: F401 - registers the table model
+from app.models.job import AnalysisJob  # noqa: F401 - registers the table model
 from app.models.password_reset_challenge import PasswordResetChallenge # noqa: F401 - registers the table model
 from app.models.quality_issue import QualityIssue  # noqa: F401 - registers the table model
 from app.models.report import Report  # noqa: F401 - registers the table model
@@ -83,6 +85,7 @@ def create_database_tables() -> None:
                 "ADD COLUMN IF NOT EXISTS preferences JSON NOT NULL DEFAULT '{}'"
             )
         )
+
 @app.get("/api/Check_Status")
 def Health():
     return {"status": "ok"}
@@ -106,6 +109,11 @@ app.include_router(
 app.include_router(
     analysis_router,
     prefix="/api/analysis",
+    dependencies=[Depends(get_current_user)],
+)
+app.include_router(
+    jobs_router,
+    prefix="/api",
     dependencies=[Depends(get_current_user)],
 )
 app.include_router(

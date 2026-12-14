@@ -2,25 +2,6 @@ import { useEffect, useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { apiRequest } from "../api/client";
 
-const sampleCsv = [
-    "Month,Observed rainfall (mm),Normal rainfall (mm),Departure from normal (%)",
-    "June,189.0,163.6,16",
-    "July,240.8,289.2,-17",
-    "August,204.2,261.3,-22",
-    "September,131.8,173.4,-24",
-].join("\n");
-
-const quickStart = [
-    "Analytical Dashboard Platform — quick start",
-    "",
-    "1. Sign in with the user ID and password provided to you.",
-    "2. Open Dashboard and choose Upload dataset.",
-    "3. Review the detected columns and data quality notes.",
-    "4. Run an analysis, then open Reports to review the result.",
-    "",
-    "Example file: ADP India rainfall sample (historical 2015 data).",
-].join("\n");
-
 function Header({ variant = "app" }) {
     const navigate = useNavigate();
     const navigationLinks = [
@@ -30,7 +11,6 @@ function Header({ variant = "app" }) {
         { label: "Help", to: "/help" },
         ...(variant === "app" ? [{ label: "Settings", to: "/settings" }] : []),
     ];
-    const [isDownloadOpen, setIsDownloadOpen] = useState(false);
     const [isAuthenticated, setIsAuthenticated] = useState(() => {
         try { return Boolean(window.localStorage.getItem("adp-access-token") || window.localStorage.getItem("adp-refresh-token")); }
         catch { return false; }
@@ -135,10 +115,6 @@ function Header({ variant = "app" }) {
         }
     };
 
-    const closeMenus = () => {
-        setIsDownloadOpen(false);
-    };
-
     const handleLogout = () => {
         try {
             window.localStorage.removeItem("adp-authenticated");
@@ -147,7 +123,6 @@ function Header({ variant = "app" }) {
         }
         catch { /* Continue to the login page if storage is unavailable. */ }
         window.dispatchEvent(new Event("adp-auth-changed"));
-        closeMenus();
         navigate("/login", { replace: true });
     };
 
@@ -167,7 +142,7 @@ function Header({ variant = "app" }) {
             {settingsError && <p className="site-settings-error" role="alert">{settingsError}</p>}
 
             <div className="site-header-main">
-                <Link to="/" className="site-brand" onClick={closeMenus}>
+                <Link to="/" className="site-brand">
                     <span className="site-brand-text">
                         <strong>Analytical Dashboard Platform</strong>
                         <small>Centre for Development of Advanced Computing (C-DAC), Delhi</small>
@@ -181,7 +156,6 @@ function Header({ variant = "app" }) {
                             to={link.to}
                             end={link.end}
                             className={({ isActive }) => (isActive ? "active" : "")}
-                            onClick={closeMenus}
                         >
                             {link.label}
                         </NavLink>
@@ -189,20 +163,11 @@ function Header({ variant = "app" }) {
                 </nav>
 
                 <div className="site-header-actions">
-                    <div className="site-download-menu">
-                        <button type="button" className="site-download-button" aria-expanded={isDownloadOpen} aria-haspopup="menu" onClick={() => setIsDownloadOpen((open) => !open)}>
-                            Download <span aria-hidden="true">⌄</span>
-                        </button>
-                        {isDownloadOpen && <div className="site-download-dropdown" role="menu">
-                            <a href={`data:text/csv;charset=utf-8,${encodeURIComponent(sampleCsv)}`} download="adp-rainfall-example.csv" role="menuitem" onClick={() => setIsDownloadOpen(false)}>Rainfall sample · CSV</a>
-                            <a href={`data:text/plain;charset=utf-8,${encodeURIComponent(quickStart)}`} download="adp-quick-start.txt" role="menuitem" onClick={() => setIsDownloadOpen(false)}>Quick start guide</a>
-                        </div>}
-                    </div>
-                    {!isAuthenticated && <Link className="site-auth-button" to="/login" onClick={closeMenus}>Login</Link>}
+                    {!isAuthenticated && <Link className="site-auth-button" to="/login">Login</Link>}
                     {isAuthenticated ? (
                         <button type="button" className="site-auth-button site-auth-button-primary" onClick={handleLogout}>Logout</button>
                     ) : (
-                        <Link className="site-auth-button site-auth-button-primary" to="/registration" onClick={closeMenus}>Register</Link>
+                        <Link className="site-auth-button site-auth-button-primary" to="/registration">Register</Link>
                     )}
                 </div>
 

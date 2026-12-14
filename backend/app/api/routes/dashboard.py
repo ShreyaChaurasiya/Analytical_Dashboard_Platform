@@ -60,7 +60,7 @@ def _default_dashboard_layout(dataset: Dataset) -> dict:
             "missing-values",
             "column-overview",
             "insights",
-            "correlations",
+            "data-quality",
         ],
         "category_column": None,
         "numeric_column": None,

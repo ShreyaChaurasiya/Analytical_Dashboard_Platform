@@ -12,6 +12,31 @@ test("shows the public landing page to visitors who are not signed in", () => {
 
   expect(screen.getByRole("heading", { name: /Make your data make sense/i })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Get started" })).toHaveAttribute("href", "/register");
+  expect(screen.queryByRole("button", { name: "Download" })).not.toBeInTheDocument();
+});
+
+test("hides home hero sign-up prompts after sign-in", async () => {
+  window.localStorage.clear();
+  render(
+    <MemoryRouter initialEntries={["/"]}>
+      <App />
+    </MemoryRouter>,
+  );
+  const homeHero = within(screen.getByRole("region", { name: /Make your data make sense/i }));
+  expect(homeHero.getByRole("link", { name: "Login" })).toBeInTheDocument();
+  expect(homeHero.getByRole("link", { name: "Get started" })).toBeInTheDocument();
+  expect(homeHero.getByText(/Register to receive your sign-in username/)).toBeInTheDocument();
+
+  act(() => {
+    window.localStorage.setItem("adp-access-token", "test-token");
+    window.dispatchEvent(new Event("adp-auth-changed"));
+  });
+
+  await waitFor(() => {
+    expect(homeHero.queryByRole("link", { name: "Login" })).not.toBeInTheDocument();
+    expect(homeHero.queryByRole("link", { name: "Get started" })).not.toBeInTheDocument();
+    expect(homeHero.queryByText(/Register to receive your sign-in username/)).not.toBeInTheDocument();
+  });
 });
 
 test("redirects unauthenticated dashboard visitors to login", () => {
@@ -691,6 +716,8 @@ test("lists datasets and opens a dataset details page", async () => {
     headers: ["month", "amount"],
     preview_rows: [["Jan", "12"], ["Feb", "15"]],
   };
+  let jobStarted = false;
+  const analysis = { id: 12, created_at: "2026-11-04T12:30:00Z", quality_issue_count: 1, results: { row_count: 2 } };
   const fetchMock = jest.fn(async (url, options = {}) => {
     if (url.endsWith("/api/datasets")) {
       return { ok: true, headers: { get: () => "application/json" }, json: async () => [dataset] };
@@ -698,12 +725,19 @@ test("lists datasets and opens a dataset details page", async () => {
     if (url.endsWith("/api/datasets/5")) {
       return { ok: true, headers: { get: () => "application/json" }, json: async () => dataset };
     }
-    if (url.endsWith("/api/analysis/datasets/5/analysis") && options.method === "POST") {
+    if (url.endsWith("/api/analysis/datasets/5/analysis/jobs") && options.method === "POST") {
+      jobStarted = true;
       return {
         ok: true,
         headers: { get: () => "application/json" },
-        json: async () => ({ id: 12, created_at: "2026-11-04T12:30:00Z", quality_issue_count: 1, results: { row_count: 2 } }),
+        json: async () => ({ id: "job-12", dataset_id: 5, status: "completed" }),
       };
+    }
+    if (url.endsWith("/api/analysis/datasets/5/analysis")) {
+      return { ok: true, headers: { get: () => "application/json" }, json: async () => jobStarted ? analysis : null };
+    }
+    if (url.endsWith("/api/quality/datasets/5/issues")) {
+      return { ok: true, headers: { get: () => "application/json" }, json: async () => [] };
     }
     return { ok: true, headers: { get: () => "application/json" }, json: async () => null };
   });
@@ -744,21 +778,24 @@ test("runs and displays quality findings for the selected dataset", async () => 
     details: { missing_count: 1, percentage: 50 },
     created_at: "2026-11-04T12:30:00Z",
   };
+  let jobStarted = false;
+  const analysis = { id: 12, created_at: "2026-11-04T12:30:00Z", quality_issue_count: 1 };
   const fetchMock = jest.fn(async (url, options = {}) => {
     if (url.endsWith("/api/datasets")) {
       return { ok: true, headers: { get: () => "application/json" }, json: async () => [dataset] };
     }
-    if (url.endsWith("/api/analysis/datasets/5/analysis") && options.method === "POST") {
+    if (url.endsWith("/api/analysis/datasets/5/analysis/jobs") && options.method === "POST") {
+      jobStarted = true;
       return {
         ok: true,
         headers: { get: () => "application/json" },
-        json: async () => ({ id: 12, created_at: "2026-11-04T12:30:00Z", quality_issue_count: 1 }),
+        json: async () => ({ id: "job-12", dataset_id: 5, status: "completed" }),
       };
     }
     if (url.endsWith("/api/analysis/datasets/5/analysis")) {
-      return { ok: true, headers: { get: () => "application/json" }, json: async () => null };
+      return { ok: true, headers: { get: () => "application/json" }, json: async () => jobStarted ? analysis : null };
     }
-    if (url.endsWith("/api/quality/datasets/5/issues") && fetchMock.mock.calls.some(([, request]) => request?.method === "POST")) {
+    if (url.endsWith("/api/quality/datasets/5/issues") && jobStarted) {
       return { ok: true, headers: { get: () => "application/json" }, json: async () => [issue] };
     }
     return {

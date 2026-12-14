@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { analyzeDatasetInBackground } from "../api/analysis";
 import { apiRequest } from "../api/client";
 
 function Quality() {
@@ -102,19 +103,12 @@ function Quality() {
         setError("");
         setMessage("");
         try {
-            const result = await apiRequest(
-                `/api/analysis/datasets/${encodeURIComponent(datasetId)}/analysis`,
-                {
-                    method: "POST",
-                    token: window.localStorage.getItem("adp-access-token"),
-                },
+            const result = await analyzeDatasetInBackground(
+                datasetId,
+                window.localStorage.getItem("adp-access-token"),
             );
-            const issueRows = await apiRequest(
-                `/api/quality/datasets/${encodeURIComponent(datasetId)}/issues`,
-                { token: window.localStorage.getItem("adp-access-token") },
-            );
-            setAnalysis(result);
-            setIssues(issueRows);
+            setAnalysis(result.analysis);
+            setIssues(result.issues);
             setNeedsAnalysis(false);
             setMessage("Quality checks are complete.");
         } catch (analysisError) {
@@ -149,7 +143,7 @@ function Quality() {
                 </label>
                 {datasetId && (
                     <button className="workspace-primary-button" type="button" onClick={runAnalysis} disabled={isAnalyzing || isLoadingFindings}>
-                        {isAnalyzing ? "Checking data…" : analysis ? "Run checks again" : "Run quality checks"}
+                        {analysis ? "Run checks again" : "Run quality checks"}
                     </button>
                 )}
             </section>

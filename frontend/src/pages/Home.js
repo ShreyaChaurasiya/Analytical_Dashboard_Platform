@@ -209,9 +209,34 @@ const topicCards = [
 
 function Home() {
     const location = useLocation();
+    const [isAuthenticated, setIsAuthenticated] = useState(() => {
+        try {
+            return Boolean(window.localStorage.getItem("adp-access-token") || window.localStorage.getItem("adp-refresh-token"));
+        } catch {
+            return false;
+        }
+    });
     const [activeExample, setActiveExample] = useState("rainfall");
     const [activeViewIndex, setActiveViewIndex] = useState(0);
     const [settingsError, setSettingsError] = useState(location.state?.settingsError || "");
+
+    useEffect(() => {
+        const refreshAuthState = () => {
+            try {
+                setIsAuthenticated(Boolean(window.localStorage.getItem("adp-access-token") || window.localStorage.getItem("adp-refresh-token")));
+            } catch {
+                setIsAuthenticated(false);
+            }
+        };
+        window.addEventListener("storage", refreshAuthState);
+        window.addEventListener("adp-auth-changed", refreshAuthState);
+        window.addEventListener("adp-session-expired", refreshAuthState);
+        return () => {
+            window.removeEventListener("storage", refreshAuthState);
+            window.removeEventListener("adp-auth-changed", refreshAuthState);
+            window.removeEventListener("adp-session-expired", refreshAuthState);
+        };
+    }, []);
 
     useEffect(() => {
         const token = window.localStorage.getItem("adp-access-token");
@@ -258,8 +283,8 @@ function Home() {
                         <p className="home-eyebrow">A workspace for clear analysis</p>
                         <h1 id="home-heading">Make your data<br/>make sense.</h1>
                         <p className="home-hero-description">Prepare a dataset, explore what it shows, and present findings with enough context for others to understand.</p>
-                        <div className="home-hero-actions"><Link className="home-button home-button-primary" to="/login">Login</Link><Link className="home-button home-button-secondary" to="/register">Get started</Link></div>
-                        <p className="home-credential-note"><strong>New to the platform?</strong> Register to receive your sign-in username and temporary password by email.</p>
+                        {!isAuthenticated && <div className="home-hero-actions"><Link className="home-button home-button-primary" to="/login">Login</Link><Link className="home-button home-button-secondary" to="/register">Get started</Link></div>}
+                        {!isAuthenticated && <p className="home-credential-note"><strong>New to the platform?</strong> Register to receive your sign-in username and temporary password by email.</p>}
                     </div>
                     <section className="home-preview" id="home-preview" aria-label="Interactive public data example">
                         <div className="home-preview-topbar"><strong>Data example · {data.title}</strong><span>{data.sourceLabel}</span></div>

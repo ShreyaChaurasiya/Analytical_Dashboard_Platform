@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { analyzeDatasetInBackground } from "../api/analysis";
 import { API_BASE_URL, apiRequest } from "../api/client";
 
 const DASHBOARD_WIDGETS = [
@@ -8,7 +9,7 @@ const DASHBOARD_WIDGETS = [
     { id: "missing-values", label: "Missing values" },
     { id: "column-overview", label: "Column overview" },
     { id: "insights", label: "Dataset insights" },
-    { id: "correlations", label: "Numeric relationships" },
+    { id: "data-quality", label: "Data quality checks" },
 ];
 
 function defaultLayout(title = "Dataset dashboard") {
@@ -21,6 +22,14 @@ function defaultLayout(title = "Dataset dashboard") {
         distribution_chart: "bar",
         stacked_chart: "none",
         aggregation: "sum",
+    };
+}
+
+function normalizeDashboardLayout(layout) {
+    const visibleWidgets = layout.visible_widgets || DASHBOARD_WIDGETS.map((widget) => widget.id);
+    return {
+        ...layout,
+        visible_widgets: [...new Set(visibleWidgets.map((widget) => widget === "correlations" ? "data-quality" : widget))],
     };
 }
 
@@ -40,7 +49,7 @@ function isChartFriendlyCategory(column, rowCount) {
     const looksLikeIdentifier = /(^|[_\s-])(id|uuid|guid|hash|key|identifier|code)([_\s-]|$)/.test(name)
         || /(id|uuid|guid|hash|key|identifier|code)$/.test(name);
     const tooManyValues = uniqueCount > Math.min(24, Math.max(8, Math.round(rowCount * 0.25)));
-    return !looksLikeIdentifier && !tooManyValues;
+    return column?.classification !== "identifier" && !looksLikeIdentifier && !tooManyValues;
 }
 
 function isChartFriendlyNumeric(column) {
@@ -52,7 +61,43 @@ function isChartFriendlyNumeric(column) {
 }
 
 function getPreferredCategoryColumn(columns, rowCount) {
-    return columns.find((column) => isChartFriendlyCategory(column, rowCount)) || columns[0];
+    return columns.find((column) => isChartFriendlyCategory(column, rowCount)) || null;
+}
+
+function getChartRecommendations(results) {
+    const providedRecommendations = results.chart_recommendations?.filter(
+        (recommendation) => recommendation.chart_type !== "correlation_matrix",
+    );
+    if (providedRecommendations?.length) return providedRecommendations;
+
+    const columns = results.columns || [];
+    const rowCount = Number(results.row_count || 0);
+    const category = columns.find((column) =>
+        ["categorical", "boolean"].includes(column.inferred_type)
+        && isChartFriendlyCategory(column, rowCount),
+    );
+    const numericColumns = columns.filter((column) =>
+        column.inferred_type === "numeric" && isChartFriendlyNumeric(column),
+    );
+    const recommendations = [];
+
+    if (category) {
+        recommendations.push({
+            chart_type: "bar",
+            title: `Record count by ${category.name}`,
+            dimension: category.name,
+            aggregation: "count",
+        });
+    }
+    if (numericColumns[0]) {
+        recommendations.push({
+            chart_type: "histogram",
+            title: `Distribution of ${numericColumns[0].name}`,
+            measure: numericColumns[0].name,
+            aggregation: "count",
+        });
+    }
+    return recommendations;
 }
 
 function formatColumnName(name) {
@@ -60,6 +105,7 @@ function formatColumnName(name) {
 }
 
 const CHART_COLORS = ["#2878b5", "#32a27a", "#e39b3d", "#8d6ac8", "#d56f68", "#4a9da7"];
+const MIN_SEGMENT_SAMPLE_SIZE = 30;
 
 function DistributionChart({ column, chartType }) {
     const values = column?.top_values || [];
@@ -147,31 +193,59 @@ function HistogramChart({ column }) {
     ) : <p className="dataset-chart-empty">No numeric distribution is available for this column.</p>;
 }
 
-function CorrelationHeatmap({ correlations }) {
-    const names = Object.keys(correlations || {});
-    if (names.length < 2) {
-        return <p className="dataset-chart-empty">Add at least two numeric columns to compare how they move together.</p>;
-    }
+function DataQualitySummary({ results, issues }) {
+    const missingCells = Number(results.missing_cells || 0);
+    const duplicateRows = Number(results.duplicate_rows || 0);
+    const hasFindings = missingCells > 0 || duplicateRows > 0 || issues.length > 0;
+
     return (
-        <>
-            <p className="dataset-chart-caption">Correlation ranges from −1 (move in opposite directions) to +1 (move together). Values near 0 indicate a weak linear relationship; correlation does not prove cause.</p>
-            <div className="dataset-heatmap-wrap">
-                <table className="dataset-heatmap">
-                    <thead><tr><th scope="col">Column</th>{names.map((name) => <th scope="col" key={name}>{name}</th>)}</tr></thead>
-                    <tbody>{names.map((rowName) => (
-                        <tr key={rowName}>
-                            <th scope="row">{rowName}</th>
-                            {names.map((columnName) => {
-                                const value = correlations[rowName]?.[columnName];
-                                const magnitude = Number.isFinite(value) ? Math.abs(value) : 0;
-                                const tint = value >= 0 ? `rgba(44, 148, 112, ${magnitude * 0.25})` : `rgba(65, 123, 190, ${magnitude * 0.25})`;
-                                return <td key={columnName} style={{ backgroundColor: tint }}>{Number.isFinite(value) ? value.toFixed(2) : "—"}</td>;
-                            })}
-                        </tr>
-                    ))}</tbody>
-                </table>
+        <div className="dataset-quality-summary">
+            <div className="dataset-quality-stats">
+                <div><span>Missing cells</span><strong>{formatValue(missingCells)}</strong></div>
+                <div><span>Duplicate rows</span><strong>{formatValue(duplicateRows)}</strong></div>
+                <div><span>Quality findings</span><strong>{formatValue(issues.length)}</strong></div>
             </div>
-        </>
+            {issues.length > 0 ? (
+                <ul className="dataset-quality-findings">
+                    {issues.slice(0, 3).map((issue) => (
+                        <li key={issue.id || `${issue.issue_type}-${issue.column_name}`}>
+                            <span className={`quality-severity severity-${issue.severity.toLowerCase()}`}>{issue.severity}</span>
+                            <span>{issue.description}</span>
+                        </li>
+                    ))}
+                </ul>
+            ) : (
+                <p className={`dataset-quality-status${hasFindings ? " dataset-quality-status-warning" : ""}`}>
+                    {hasFindings
+                        ? "Review the missing values or duplicate rows before using this data."
+                        : "No missing values, duplicate rows, or quality findings were detected."}
+                </p>
+            )}
+            <Link to="/quality" className="panel-link">Review quality checks</Link>
+        </div>
+    );
+}
+
+function OutcomeRateGauge({ rate, label }) {
+    const radius = 44;
+    const circumference = 2 * Math.PI * radius;
+    const safeRate = Number.isFinite(Number(rate)) ? Number(rate) : 0;
+    const progress = Math.min(100, Math.max(0, safeRate));
+
+    return (
+        <svg className="outcome-rate-gauge" viewBox="0 0 120 120" role="img" aria-label={`${safeRate}% of records marked ${label}`}>
+            <circle className="outcome-rate-gauge-track" cx="60" cy="60" r={radius} />
+            <circle
+                className="outcome-rate-gauge-value"
+                cx="60"
+                cy="60"
+                r={radius}
+                strokeDasharray={`${circumference}`}
+                strokeDashoffset={circumference * (1 - progress / 100)}
+            />
+            <text className="outcome-rate-gauge-number" x="60" y="58" textAnchor="middle">{safeRate}%</text>
+            <text className="outcome-rate-gauge-label" x="60" y="75" textAnchor="middle">overall</text>
+        </svg>
     );
 }
 
@@ -274,7 +348,6 @@ function FolderDashboard({ datasetIds, location }) {
     const [loadErrors, setLoadErrors] = useState({});
     const [isLoading, setIsLoading] = useState(true);
     const [isGenerating, setIsGenerating] = useState(false);
-    const [progress, setProgress] = useState("");
     const [chartType, setChartType] = useState("bar");
     const [error, setError] = useState("");
     const autoGenerateStarted = useRef(false);
@@ -342,35 +415,24 @@ function FolderDashboard({ datasetIds, location }) {
         setError("");
         setLoadErrors({});
         const token = window.localStorage.getItem("adp-access-token");
-        let completed = 0;
         const failures = {};
+        const completedAnalyses = {};
+        const completedIssues = {};
 
-        for (const [index, item] of datasets.entries()) {
-            setProgress(`Analyzing ${item.name} (${index + 1} of ${datasets.length})…`);
+        for (const item of datasets) {
             try {
-                const analysis = await apiRequest(
-                    `/api/analysis/datasets/${encodeURIComponent(item.id)}/analysis`,
-                    { method: "POST", token },
-                );
-                const issues = await apiRequest(
-                    `/api/quality/datasets/${encodeURIComponent(item.id)}/issues`,
-                    { token },
-                );
-                setAnalyses((current) => ({ ...current, [item.id]: analysis }));
-                setQualityIssues((current) => ({ ...current, [item.id]: issues }));
-                completed += 1;
+                const result = await analyzeDatasetInBackground(item.id, token);
+                completedAnalyses[item.id] = result.analysis;
+                completedIssues[item.id] = result.issues;
             } catch (analysisError) {
                 failures[item.id] = analysisError.message || "Analysis failed.";
                 if (analysisError.status === 401) break;
             }
         }
 
+        setAnalyses((current) => ({ ...current, ...completedAnalyses }));
+        setQualityIssues((current) => ({ ...current, ...completedIssues }));
         setLoadErrors(failures);
-        setProgress(
-            completed === datasets.length
-                ? `Dashboard generated for all ${completed} files.`
-                : `Dashboard generated for ${completed} of ${datasets.length} files. Review the file-level errors below.`,
-        );
         setIsGenerating(false);
     };
 
@@ -387,7 +449,7 @@ function FolderDashboard({ datasetIds, location }) {
 
     useEffect(() => {
         if (
-            !location.state?.uploadSummary
+            !location.state?.autoGenerateDashboard
             || isLoading
             || !datasets.length
             || !needsGeneration
@@ -395,7 +457,7 @@ function FolderDashboard({ datasetIds, location }) {
         ) return;
         autoGenerateStarted.current = true;
         generateAllDashboards();
-    }, [datasets, isLoading, location.state?.uploadSummary, needsGeneration]);
+    }, [datasets, isLoading, location.state?.autoGenerateDashboard, needsGeneration]);
 
     return (
         <main className="workspace-page workspace-page-no-sidebar">
@@ -413,38 +475,22 @@ function FolderDashboard({ datasetIds, location }) {
                     <div>
                         <p className="dashboard-eyebrow">FOLDER WORKSPACE / MULTI-DATASET DASHBOARD</p>
                         <h1>Folder dashboard</h1>
-                        <p className="workspace-subtitle">{datasets.length} uploaded files · each file is prepared and analyzed in its own section.</p>
+                        <p className="workspace-subtitle">{datasets.length} uploaded files.</p>
                     </div>
                     <div className="workspace-actions">
                         <Link className="workspace-analysis-button" to="/upload">Upload another folder</Link>
                         {analyzedDatasets.length > 0 && <button className="workspace-analysis-button" type="button" onClick={() => window.print()}>Print / save dashboard</button>}
                         <button className="workspace-primary-button" type="button" onClick={generateAllDashboards} disabled={isLoading || isGenerating || !datasets.length}>
-                            {isLoading ? "Loading files…" : isGenerating ? "Processing folder…" : needsGeneration ? `Generate dashboard for all ${datasets.length} files` : "Regenerate all dashboards"}
+                            {needsGeneration ? `Generate dashboard for all ${datasets.length} files` : "Regenerate all dashboards"}
                         </button>
                     </div>
                 </div>
 
-                {location.state?.uploadSummary && <section className="analysis-progress-card" role="status">
-                    <div className="analysis-progress-copy"><div><strong>Folder upload complete</strong><p>{location.state.uploadSummary}</p>
-                        {location.state.uploadFailures?.map((failure, index) => <p key={`${failure}-${index}`}>{failure}</p>)}
-                    </div></div>
-                </section>}
                 {error && <p className="upload-message upload-error" role="alert">{error}</p>}
+                {location.state?.uploadFailures?.map((failure, index) => <p className="upload-message upload-error" role="alert" key={`${failure}-${index}`}>{failure}</p>)}
                 {isLoading && <p className="dashboard-layout-status" role="status">Loading folder datasets…</p>}
-                {progress && <p className="dashboard-layout-status" role="status">{progress}</p>}
 
-                <section className="folder-preparation-note" aria-label="Folder analysis and preparation">
-                    <h2>How your folder is prepared</h2>
-                    <ol>
-                        <li><strong>Validate and read</strong><span>Each supported file is opened using its own data format.</span></li>
-                        <li><strong>Profile and preprocess</strong><span>Column types, numeric ranges, distributions, and summary statistics are inferred.</span></li>
-                        <li><strong>Check data quality</strong><span>Missing values, duplicate rows, and numeric outliers are identified for review.</span></li>
-                        <li><strong>Build visualizations</strong><span>Charts are generated for each file without mixing unrelated tables or changing your originals.</span></li>
-                    </ol>
-                    <p>Cleaning is non-destructive: this dashboard highlights issues and recommendations; it does not delete rows or overwrite source files.</p>
-                </section>
-
-                {analyzedDatasets.length > 0 && <section className="metric-grid folder-dashboard-metrics" aria-label="Folder dashboard summary">
+                {!isGenerating && analyzedDatasets.length > 0 && <section className="metric-grid folder-dashboard-metrics" aria-label="Folder dashboard summary">
                     <article className="metric-card"><p>Files analyzed</p><strong>{analyzedDatasets.length} / {datasets.length}</strong><small>From this folder</small></article>
                     <article className="metric-card metric-blue"><p>Total records</p><strong>{formatValue(totalRows)}</strong><small>Across analyzed files</small></article>
                     <article className="metric-card metric-violet"><p>Quality findings</p><strong>{formatValue(totalFindings)}</strong><small>Review before using the data</small></article>
@@ -464,7 +510,7 @@ function FolderDashboard({ datasetIds, location }) {
                 </div>
 
                 <div className="folder-dashboard-list">
-                    {datasets.map((item) => {
+                    {datasets.filter((item) => analyses[item.id] || loadErrors[item.id]).map((item) => {
                         const analysis = analyses[item.id];
                         const results = analysis?.results;
                         const columns = results?.columns || [];
@@ -477,12 +523,11 @@ function FolderDashboard({ datasetIds, location }) {
                         return (
                             <section className="folder-dataset-section" key={item.id} aria-labelledby={`folder-dataset-${item.id}`}>
                                 <header className="folder-dataset-heading">
-                                    <div><p className="dashboard-eyebrow">{item.file_type?.toUpperCase()} DATASET</p><h2 id={`folder-dataset-${item.id}`}>{item.name}</h2><p>{analysis ? `${formatValue(results.row_count)} records · ${results.column_count} fields` : `${(item.file_size / (1024 * 1024)).toFixed(1)} MB · waiting for dashboard generation`}</p></div>
+                                    <div><p className="dashboard-eyebrow">{item.file_type?.toUpperCase()} DATASET</p><h2 id={`folder-dataset-${item.id}`}>{item.name}</h2>{analysis && <p>{formatValue(results.row_count)} records · {results.column_count} fields</p>}</div>
                                     {analysis && <span className="dataset-chart-selected-column">{issues.length ? `${issues.length} quality findings` : "No quality findings"}</span>}
                                 </header>
 
                                 {loadErrors[item.id] && <p className="upload-message upload-error" role="alert">{item.name}: {loadErrors[item.id]}</p>}
-                                {!analysis && !loadErrors[item.id] && <p className="dataset-chart-empty">This file is ready. Select “Generate dashboard for all files” to analyze it with the rest of the folder.</p>}
 
                                 {analysis && <div className="workspace-content-grid dataset-dashboard-grid folder-file-charts">
                                     <article className="dashboard-panel dataset-chart-panel">
@@ -516,10 +561,6 @@ function FolderDashboard({ datasetIds, location }) {
                                             <li>{formatValue(results.missing_cells)} missing cells and {formatValue(results.duplicate_rows)} duplicate rows were found across {formatValue(results.row_count)} records.</li>
                                         </ul>
                                     </article>
-                                    {Object.keys(results.correlations || {}).length > 1 && <article className="dashboard-panel dataset-chart-panel dataset-correlation-panel">
-                                        <div className="panel-heading"><div><h3>Numeric relationships</h3><p>Compare numeric fields; correlation does not prove cause.</p></div></div>
-                                        <CorrelationHeatmap correlations={results.correlations} />
-                                    </article>}
                                 </div>}
                             </section>
                         );
@@ -531,6 +572,70 @@ function FolderDashboard({ datasetIds, location }) {
     );
 }
 
+function ManualChartPreview({ chart }) {
+    const points = chart?.points || [];
+    if (!points.length) return <p className="dataset-chart-empty">No values are available for this chart.</p>;
+
+    if (chart.chart_type === "pie" || chart.chart_type === "donut") {
+        const positivePoints = points.map((point) => ({ ...point, value: Math.max(0, Number(point.value) || 0) }));
+        const total = positivePoints.reduce((sum, point) => sum + point.value, 0);
+        if (!total) return <p className="dataset-chart-empty">Pie and donut charts need at least one positive value.</p>;
+        const radius = 48;
+        const circumference = 2 * Math.PI * radius;
+        let offset = 0;
+        return (
+            <div className="dataset-pie-layout">
+                <svg className={`dataset-pie-chart${chart.chart_type === "donut" ? " dataset-donut-chart" : ""}`} viewBox="0 0 120 120" role="img" aria-label={`Custom ${chart.chart_type} chart`}>
+                    {positivePoints.map((point, index) => {
+                        const length = point.value / total * circumference;
+                        const segment = <circle key={point.label} cx="60" cy="60" r={radius} fill="none" stroke={CHART_COLORS[index % CHART_COLORS.length]} strokeWidth={chart.chart_type === "donut" ? 22 : 96} strokeDasharray={`${length} ${circumference - length}`} strokeDashoffset={-offset} transform="rotate(-90 60 60)" />;
+                        offset += length;
+                        return segment;
+                    })}
+                    {chart.chart_type === "donut" && <text x="60" y="58" textAnchor="middle" className="dataset-donut-total">{formatValue(total)}</text>}
+                    {chart.chart_type === "donut" && <text x="60" y="73" textAnchor="middle" className="dataset-donut-caption">total</text>}
+                </svg>
+                <ul className="dataset-chart-legend">
+                    {positivePoints.map((point, index) => <li key={point.label}><span style={{ backgroundColor: CHART_COLORS[index % CHART_COLORS.length] }} /><span title={point.label}>{point.label}</span><strong>{formatValue(point.value)} · {(point.value / total * 100).toFixed(1)}%</strong></li>)}
+                </ul>
+            </div>
+        );
+    }
+
+    if (["line", "area", "scatter"].includes(chart.chart_type)) {
+        const values = points.map((point) => Number(point.value) || 0);
+        const minimum = Math.min(0, ...values);
+        const maximum = Math.max(0, ...values);
+        const range = maximum - minimum || 1;
+        const coordinates = points.map((point, index) => ({
+            x: points.length === 1 ? 50 : index / (points.length - 1) * 100,
+            y: 90 - ((Number(point.value) - minimum) / range) * 80,
+        }));
+        const polyline = coordinates.map((point) => `${point.x},${point.y}`).join(" ");
+        return (
+            <div className={`dataset-trend-chart${chart.chart_type === "area" ? " dataset-area-chart" : ""}`} role="img" aria-label={`Custom ${chart.chart_type} chart`}>
+                <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+                    {chart.chart_type === "area" && <polygon points={`0,100 ${polyline} 100,100`} />}
+                    {chart.chart_type !== "scatter" && <polyline points={polyline} />}
+                    {coordinates.map((point, index) => <circle key={points[index].label} cx={point.x} cy={point.y} r="2" />)}
+                </svg>
+                <div className="dataset-trend-axis">{points.map((point) => <span key={point.label} title={point.label}>{point.label}</span>)}</div>
+            </div>
+        );
+    }
+
+    const maximum = Math.max(1, ...points.map((point) => Math.abs(Number(point.value) || 0)));
+    return (
+        <div className="dataset-chart-bars" role="img" aria-label={`Custom ${chart.chart_type} chart`}>
+            {points.map((point) => <div className="dataset-chart-row" key={point.label}>
+                <span className="dataset-chart-label" title={point.label}>{point.label}</span>
+                <span className="dataset-chart-track"><span className="dataset-chart-bar" style={{ width: `${Math.abs(Number(point.value) || 0) / maximum * 100}%` }} /></span>
+                <strong>{formatValue(point.value)}</strong>
+            </div>)}
+        </div>
+    );
+}
+
 function SingleDatasetDashboard() {
     const location = useLocation();
     const navigate = useNavigate();
@@ -539,14 +644,11 @@ function SingleDatasetDashboard() {
     const [datasets, setDatasets] = useState([]);
     const [reports, setReports] = useState([]);
     const [dashboardExports, setDashboardExports] = useState([]);
-    const [dashboardTemplates, setDashboardTemplates] = useState([]);
     const [datasetFilter, setDatasetFilter] = useState("all");
     const [dataset, setDataset] = useState(null);
     const [analysis, setAnalysis] = useState(null);
     const [qualityIssues, setQualityIssues] = useState([]);
-    const [dashboardLayout, setDashboardLayout] = useState(null);
     const [layoutDraft, setLayoutDraft] = useState(null);
-    const [isEditingDashboard, setIsEditingDashboard] = useState(false);
     const [isSavingDashboard, setIsSavingDashboard] = useState(false);
     const [layoutMessage, setLayoutMessage] = useState("");
     const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -555,33 +657,24 @@ function SingleDatasetDashboard() {
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState("");
     const [refreshKey, setRefreshKey] = useState(0);
-    const [analysisMessage, setAnalysisMessage] = useState("");
     const [analysisFilters, setAnalysisFilters] = useState({});
     const [filterMessage, setFilterMessage] = useState("");
+    const [isApplyingFilters, setIsApplyingFilters] = useState(false);
     const [manualChartConfig, setManualChartConfig] = useState({ dimension: "", measure: "", aggregation: "sum", chart_type: "bar" });
     const [manualChart, setManualChart] = useState(null);
     const [manualChartMessage, setManualChartMessage] = useState("");
+    const [isCreatingChart, setIsCreatingChart] = useState(false);
     const [isWorkspaceOpen, setIsWorkspaceOpen] = useState(true);
     const [isDownloadOpen, setIsDownloadOpen] = useState(false);
     const [isExportingSummary, setIsExportingSummary] = useState(false);
     const [exportPendingDelete, setExportPendingDelete] = useState(null);
     const [downloadMessage, setDownloadMessage] = useState("");
     const [selectedTrendPoint, setSelectedTrendPoint] = useState(null);
+    const [segmentExplorerDimension, setSegmentExplorerDimension] = useState("");
+    const [segmentExplorerLabel, setSegmentExplorerLabel] = useState("");
     const [trendChartType, setTrendChartType] = useState("bar");
     const [trendRange, setTrendRange] = useState("all");
-    const [dashboardTheme, setDashboardTheme] = useState("light");
-    const [templateName, setTemplateName] = useState("");
     const autoAnalysisStarted = useRef(false);
-
-    useEffect(() => {
-        const root = document.documentElement;
-        const previousTheme = root.getAttribute("data-adp-theme");
-        if (dashboardTheme === "dark") root.setAttribute("data-adp-theme", "dark");
-        return () => {
-            if (previousTheme) root.setAttribute("data-adp-theme", previousTheme);
-            else root.removeAttribute("data-adp-theme");
-        };
-    }, [dashboardTheme]);
 
     useEffect(() => {
         let isCurrent = true;
@@ -597,7 +690,6 @@ function SingleDatasetDashboard() {
                     apiRequest("/api/settings", { token }),
                     apiRequest("/api/dashboard/exports", { token }),
                 ]);
-                const templates = await apiRequest("/api/dashboard/templates", { token }).catch(() => []);
                 if (!isCurrent) return;
                 const localFolderGroups = JSON.parse(window.localStorage.getItem("adp-folder-groups") || "[]");
                 const localFolderByDataset = new Map(
@@ -612,7 +704,6 @@ function SingleDatasetDashboard() {
                 }));
                 setReports(reportRows);
                 setDashboardExports(exportRows);
-                setDashboardTemplates(templates);
                 setAnalysisView(settings.dashboard_analysis_view);
                 setTimeRange(settings.dashboard_time_range);
 
@@ -649,7 +740,6 @@ function SingleDatasetDashboard() {
                 setDataset(null);
                 setAnalysis(null);
                 setQualityIssues([]);
-                setDashboardLayout(null);
                 setLayoutDraft(null);
                 return;
             }
@@ -657,9 +747,7 @@ function SingleDatasetDashboard() {
             setDataset(null);
             setAnalysis(null);
             setQualityIssues([]);
-            setDashboardLayout(null);
             setLayoutDraft(null);
-            setAnalysisMessage("");
             setAnalysisFilters({});
             setFilterMessage("");
             setManualChart(null);
@@ -681,10 +769,9 @@ function SingleDatasetDashboard() {
                     ),
                 ]);
                 if (!isCurrent) return;
-                const normalizedLayout = { ...defaultLayout(result.name), ...savedLayout };
+                const normalizedLayout = normalizeDashboardLayout({ ...defaultLayout(result.name), ...savedLayout });
                 setDataset(result);
                 setAnalysis(latestAnalysis);
-                setDashboardLayout(normalizedLayout);
                 setLayoutDraft(normalizedLayout);
                 if (latestAnalysis) {
                     const issues = await apiRequest(
@@ -736,15 +823,24 @@ function SingleDatasetDashboard() {
     }, [dataset, datasetFilter, visibleDatasets]);
 
     const analysisColumns = analysis?.results?.columns || [];
+    const manualChartDimension = analysisColumns.find(
+        (column) => column.name === manualChartConfig.dimension && column.inferred_type !== "empty",
+    )?.name || analysisColumns.find(
+        (column) => ["categorical", "boolean"].includes(column.inferred_type),
+    )?.name || analysisColumns.find(
+        (column) => column.inferred_type !== "empty",
+    )?.name || "";
     const categoricalColumns = analysisColumns.filter(
         (column) => ["categorical", "boolean"].includes(column.inferred_type) && column.top_values?.length,
     );
     const numericColumns = analysisColumns.filter(
         (column) => column.inferred_type === "numeric" && column.statistics && isChartFriendlyNumeric(column),
     );
+    const categoryRowCount = analysis?.results?.row_count || dataset?.row_count || 0;
     const selectedDistributionColumn = categoricalColumns.find(
-        (column) => column.name === layoutDraft?.category_column,
-    ) || getPreferredCategoryColumn(categoricalColumns, analysis?.results?.row_count || dataset?.row_count || 0);
+        (column) => column.name === layoutDraft?.category_column
+            && isChartFriendlyCategory(column, categoryRowCount),
+    ) || getPreferredCategoryColumn(categoricalColumns, categoryRowCount);
     const selectedNumericColumn = numericColumns.find(
         (column) => column.name === layoutDraft?.numeric_column,
     ) || numericColumns[0];
@@ -752,6 +848,7 @@ function SingleDatasetDashboard() {
     const visibleTrend = trendRange === "all" ? trend : trend.slice(-Number(trendRange));
     const trendMeasureColumn = analysis?.results?.measure_column || selectedNumericColumn?.name;
     const trendDateColumn = analysis?.results?.date_column;
+    const chartRecommendations = analysis ? getChartRecommendations(analysis.results) : [];
     const stackedChart = analysis?.results?.stacked_chart;
     const effectiveStackedChartType = layoutDraft?.stacked_chart && layoutDraft.stacked_chart !== "none"
         ? layoutDraft.stacked_chart
@@ -803,6 +900,25 @@ function SingleDatasetDashboard() {
         : null;
     const targetSummary = analysis?.results?.target || null;
     const segmentCharts = analysis?.results?.segment_charts || [];
+    const availableSegmentCharts = segmentCharts.filter((chart) => chart.points?.length);
+    const segmentExplorerChart = availableSegmentCharts.find(
+        (chart) => chart.dimension === segmentExplorerDimension,
+    ) || availableSegmentCharts[0];
+    const segmentExplorerPoint = segmentExplorerChart?.points.find(
+        (point) => point.label === segmentExplorerLabel,
+    ) || segmentExplorerChart?.points[0];
+    const comparableSegments = segmentCharts
+        .flatMap((chart) => chart.points.map((point) => ({
+            ...point,
+            dimension: chart.dimension,
+            dimensionTitle: chart.title,
+        })))
+        .filter((point) => point.count >= MIN_SEGMENT_SAMPLE_SIZE)
+        .sort((first, second) => second.rate - first.rate);
+    const highestSegment = comparableSegments[0];
+    const lowestSegment = comparableSegments.find(
+        (point) => point.dimension !== highestSegment?.dimension || point.label !== highestSegment?.label,
+    );
     const selectedMetrics = analysis ? [
         {
             label: detectedMeasure ? `${formatColumnName(detectedMeasure.name)} total` : "Records analyzed",
@@ -878,72 +994,13 @@ function SingleDatasetDashboard() {
                     body: JSON.stringify(persistedLayout),
                 },
             );
-            setDashboardLayout(savedLayout);
             setLayoutDraft(savedLayout);
-            setIsEditingDashboard(false);
             setLayoutMessage("Your dashboard changes have been saved.");
         } catch (saveError) {
             setLayoutMessage(saveError.message || "The dashboard changes could not be saved.");
         } finally {
             setIsSavingDashboard(false);
         }
-    };
-
-    const saveDashboardTemplate = async () => {
-        const name = templateName.trim();
-        if (!name || !layoutDraft) return;
-        try {
-            const template = await apiRequest("/api/dashboard/templates", {
-                method: "POST",
-                token: window.localStorage.getItem("adp-access-token"),
-                body: JSON.stringify({ name, description: `${layoutDraft.title} layout`, theme: dashboardTheme, layout: layoutDraft }),
-            });
-            setDashboardTemplates((current) => [...current, template]);
-            setTemplateName("");
-            setLayoutMessage(`Saved template “${template.name}”.`);
-        } catch (templateError) {
-            setLayoutMessage(templateError.message || "The dashboard template could not be saved.");
-        }
-    };
-
-    const applyDashboardTemplate = (templateId) => {
-        const template = dashboardTemplates.find((item) => item.id === templateId);
-        if (!template) return;
-        setLayoutDraft({ ...defaultLayout(dataset?.name), ...template.layout });
-        setDashboardTheme(template.theme || "light");
-        setLayoutMessage(`Applied “${template.name}”. Save dashboard to keep these changes.`);
-    };
-
-    const deleteDashboardTemplate = async (templateId) => {
-        try {
-            await apiRequest(`/api/dashboard/templates/${encodeURIComponent(templateId)}`, {
-                method: "DELETE",
-                token: window.localStorage.getItem("adp-access-token"),
-            });
-            setDashboardTemplates((current) => current.filter((item) => item.id !== templateId));
-            setLayoutMessage("Template deleted.");
-        } catch (templateError) {
-            setLayoutMessage(templateError.message || "The dashboard template could not be deleted.");
-        }
-    };
-
-    const cancelDashboardEdit = () => {
-        setLayoutDraft(dashboardLayout);
-        setIsEditingDashboard(false);
-        setLayoutMessage("");
-    };
-
-    const toggleDashboardWidget = (widgetId) => {
-        setLayoutDraft((current) => {
-            const visible = new Set(current.visible_widgets);
-            if (visible.has(widgetId)) {
-                if (visible.size === 1) return current;
-                visible.delete(widgetId);
-            } else {
-                visible.add(widgetId);
-            }
-            return { ...current, visible_widgets: [...visible] };
-        });
     };
 
     const createDashboardExport = async () => {
@@ -994,26 +1051,15 @@ function SingleDatasetDashboard() {
     };
 
     const runAnalysis = async () => {
-        if (datasetFilter === "all") {
-            setAnalysisMessage("Select a dataset from the Dataset filter before running analysis.");
-            return;
-        }
+        if (datasetFilter === "all") return;
 
         setIsAnalyzing(true);
         setError("");
-        setAnalysisMessage("");
         try {
             const token = window.localStorage.getItem("adp-access-token");
-            const result = await apiRequest(
-                `/api/analysis/datasets/${encodeURIComponent(datasetFilter)}/analysis`,
-                { method: "POST", token },
-            );
-            const issues = await apiRequest(
-                `/api/quality/datasets/${encodeURIComponent(datasetFilter)}/issues`,
-                { token },
-            );
-            setAnalysis(result);
-            setQualityIssues(issues);
+            const result = await analyzeDatasetInBackground(datasetFilter, token);
+            setAnalysis(result.analysis);
+            setQualityIssues(result.issues);
         } catch (analysisError) {
             setError(analysisError.message || "The dataset could not be analyzed.");
         } finally {
@@ -1023,56 +1069,87 @@ function SingleDatasetDashboard() {
 
     const applyAnalysisFilters = async () => {
         if (datasetFilter === "all") return;
+        setIsApplyingFilters(true);
         setFilterMessage("");
         try {
+            const filters = Object.fromEntries(
+                Object.entries(analysisFilters)
+                    .map(([column, selection]) => [
+                        column,
+                        Array.isArray(selection)
+                            ? selection.filter(Boolean)
+                            : selection && typeof selection === "object"
+                                ? Object.fromEntries(Object.entries(selection).filter(([, value]) => value !== "" && value !== null && value !== undefined))
+                                : selection,
+                    ])
+                    .filter(([, selection]) => Array.isArray(selection) ? selection.length > 0 : Object.keys(selection || {}).length > 0 || (typeof selection !== "object" && Boolean(selection))),
+            );
             const result = await apiRequest(
                 `/api/analysis/datasets/${encodeURIComponent(datasetFilter)}/analysis/query`,
                 {
                     method: "POST",
                     token: window.localStorage.getItem("adp-access-token"),
-                    body: JSON.stringify({ filters: analysisFilters }),
+                    body: JSON.stringify({ filters }),
                 },
             );
             setAnalysis((current) => current ? { ...current, results: result } : current);
             setFilterMessage("Filters applied to the dashboard.");
         } catch (filterError) {
             setFilterMessage(filterError.message || "The selected filters could not be applied.");
+        } finally {
+            setIsApplyingFilters(false);
         }
     };
 
     const resetAnalysisFilters = async () => {
         setAnalysisFilters({});
+        setFilterMessage("");
         if (datasetFilter !== "all") {
-            const result = await apiRequest(
-                `/api/analysis/datasets/${encodeURIComponent(datasetFilter)}/analysis`,
-                { token: window.localStorage.getItem("adp-access-token") },
-            );
-            setAnalysis((current) => current ? { ...current, results: result.results } : current);
-            setFilterMessage("Filters reset.");
+            setIsApplyingFilters(true);
+            try {
+                const result = await apiRequest(
+                    `/api/analysis/datasets/${encodeURIComponent(datasetFilter)}/analysis`,
+                    { token: window.localStorage.getItem("adp-access-token") },
+                );
+                setAnalysis((current) => current ? { ...current, results: result.results } : current);
+                setFilterMessage("Filters reset.");
+            } catch (filterError) {
+                setFilterMessage(filterError.message || "The filters could not be reset.");
+            } finally {
+                setIsApplyingFilters(false);
+            }
         }
     };
 
     const createManualChart = async () => {
-        if (datasetFilter === "all" || !manualChartConfig.dimension) return;
+        if (datasetFilter === "all" || !manualChartDimension) return;
+        setIsCreatingChart(true);
         setManualChartMessage("");
+        setManualChart(null);
         try {
             const chart = await apiRequest(
                 `/api/analysis/datasets/${encodeURIComponent(datasetFilter)}/analysis/chart`,
                 {
                     method: "POST",
                     token: window.localStorage.getItem("adp-access-token"),
-                    body: JSON.stringify({ ...manualChartConfig, measure: manualChartConfig.measure || null }),
+                    body: JSON.stringify({
+                        ...manualChartConfig,
+                        dimension: manualChartDimension,
+                        measure: manualChartConfig.measure || null,
+                    }),
                 },
             );
             setManualChart(chart);
         } catch (chartError) {
             setManualChartMessage(chartError.message || "The custom chart could not be created.");
+        } finally {
+            setIsCreatingChart(false);
         }
     };
 
     useEffect(() => {
         if (
-            !location.state?.uploadSummary
+            !location.state?.autoGenerateDashboard
             || isLoading
             || datasetFilter === "all"
             || analysis
@@ -1080,10 +1157,10 @@ function SingleDatasetDashboard() {
         ) return;
         autoAnalysisStarted.current = true;
         runAnalysis();
-    }, [analysis, datasetFilter, isLoading, location.state?.uploadSummary]);
+    }, [analysis, datasetFilter, isLoading, location.state?.autoGenerateDashboard]);
 
     return (
-        <main className={`workspace-page workspace-page-empty dashboard-theme-${dashboardTheme}${isWorkspaceOpen ? "" : " workspace-page-collapsed"}`}>
+        <main className={`workspace-page workspace-page-empty${isWorkspaceOpen ? "" : " workspace-page-collapsed"}`}>
             <aside className="workspace-sidebar" aria-label="Dashboard sections">
                 <div className="workspace-sidebar-header"><button className="workspace-hide-control" type="button" aria-label="Hide workspace" aria-expanded={isWorkspaceOpen} onClick={() => setIsWorkspaceOpen(false)}>☰</button></div>
                 <Link className="workspace-nav-link" to="/">Home</Link>
@@ -1134,9 +1211,8 @@ function SingleDatasetDashboard() {
                 <div className="workspace-topbar">
                     <div><p className="dashboard-eyebrow">ANALYTICAL DASHBOARD</p><h1>{layoutDraft?.title || dataset?.name || "Start with your data"}</h1><p className="workspace-subtitle">{analysis ? `${formatValue(analysis.results.row_count)} rows · ${analysis.results.column_count} columns · analyzed ${new Date(analysis.created_at).toLocaleString()}` : "Upload a dataset to generate charts, quality insights, and a report from your data."}</p></div>
                     <div className="workspace-actions">
-                        {analysis && <button className="workspace-analysis-button" type="button" onClick={() => setIsEditingDashboard((editing) => !editing)}>{isEditingDashboard ? "Close editor" : "Customize dashboard"}</button>}
                         {analysis && <button className="workspace-analysis-button" type="button" onClick={() => window.print()}>Export visual PDF</button>}
-                        <button className="workspace-analysis-button" type="button" onClick={runAnalysis} disabled={isAnalyzing || datasetFilter === "all"}>{isAnalyzing ? "Generating…" : analysis ? "Regenerate dashboard" : "Generate dashboard"}</button>
+                        <button className="workspace-analysis-button" type="button" onClick={runAnalysis} disabled={isAnalyzing || datasetFilter === "all"}>{analysis ? "Regenerate dashboard" : "Generate dashboard"}</button>
                         <Link className="workspace-primary-button" to="/upload">Upload dataset</Link>
                     </div>
                 </div>
@@ -1171,123 +1247,125 @@ function SingleDatasetDashboard() {
                 </div>
 
                 {error && <section className="analysis-progress-card" role="alert"><div className="analysis-progress-copy"><div><strong>Dashboard data could not be loaded</strong><p>{error}</p></div></div><button className="panel-link" type="button" onClick={() => setRefreshKey((key) => key + 1)}>Try again</button></section>}
-                {location.state?.uploadSummary && <section className="analysis-progress-card" role="status">
-                    <div className="analysis-progress-copy"><div><strong>Upload complete</strong><p>{location.state.uploadSummary}</p>
-                        {location.state.uploadFailures?.map((failure, index) => <p key={`${failure}-${index}`}>{failure}</p>)}
-                    </div></div>
-                </section>}
-                {analysisMessage && <section className="analysis-progress-card" role="status"><div className="analysis-progress-copy"><div><strong>Analysis not started</strong><p>{analysisMessage}</p></div></div></section>}
+                {location.state?.uploadFailures?.map((failure, index) => <p className="upload-message upload-error" role="alert" key={`${failure}-${index}`}>{failure}</p>)}
                 {layoutMessage && <p className="dashboard-layout-status" role="status">{layoutMessage}</p>}
-                {isEditingDashboard && layoutDraft && <section className="dashboard-editor" aria-label="Customize dashboard">
-                    <div className="dashboard-editor-heading"><div><h2>Customize dashboard</h2><p>Choose a title, charts, and columns. Changes are saved to your account.</p></div></div>
-                    <label className="dashboard-editor-title">Dashboard title
-                        <input
-                            aria-label="Dashboard title"
-                            maxLength={120}
-                            value={layoutDraft.title}
-                            onChange={(event) => setLayoutDraft((current) => ({ ...current, title: event.target.value }))}
-                        />
-                    </label>
-                    <fieldset className="dashboard-widget-options">
-                        <legend>Visible sections</legend>
-                        {DASHBOARD_WIDGETS.map((widget) => (
-                            <label key={widget.id}>
-                                <input
-                                    type="checkbox"
-                                    checked={layoutDraft.visible_widgets.includes(widget.id)}
-                                    onChange={() => toggleDashboardWidget(widget.id)}
-                                    disabled={layoutDraft.visible_widgets.length === 1 && layoutDraft.visible_widgets.includes(widget.id)}
-                                />
-                                {widget.label}
-                            </label>
-                        ))}
-                    </fieldset>
-                    <div className="dashboard-editor-fields">
-                        <label>Saved template
-                            <select aria-label="Saved dashboard template" defaultValue="" onChange={(event) => applyDashboardTemplate(event.target.value)}>
-                                <option value="">Choose a template</option>
-                                {dashboardTemplates.map((template) => <option value={template.id} key={template.id}>{template.name}</option>)}
-                            </select>
-                        </label>
-                        <label>Dashboard theme
-                            <select aria-label="Dashboard theme" value={dashboardTheme} onChange={(event) => setDashboardTheme(event.target.value)}>
-                                <option value="light">Light</option><option value="dark">Dark</option><option value="teal">Teal</option><option value="executive">Executive</option>
-                            </select>
-                        </label>
-                        <label>Value distribution column
-                            <select
-                                aria-label="Value distribution column"
-                                value={layoutDraft.category_column || selectedDistributionColumn?.name || ""}
-                                onChange={(event) => setLayoutDraft((current) => ({ ...current, category_column: event.target.value || null }))}
-                                disabled={!categoricalColumns.length}
-                            >
-                                {categoricalColumns.map((column) => <option key={column.name} value={column.name}>{column.name}</option>)}
-                                {!categoricalColumns.length && <option value="">No category columns</option>}
-                            </select>
-                        </label>
-                        <label>Category chart style
-                            <select
-                                aria-label="Category chart style"
-                                value={layoutDraft.distribution_chart}
-                                onChange={(event) => setLayoutDraft((current) => ({ ...current, distribution_chart: event.target.value }))}
-                            >
-                                <option value="bar">Horizontal bar</option>
-                                <option value="column">Column</option>
-                                <option value="pie">Pie</option>
-                                <option value="donut">Donut</option>
-                            </select>
-                        </label>
-                        <label>Stacked series column
-                            <select aria-label="Stacked series column" value={layoutDraft.series_column || stackedChart?.series_column || ""} onChange={(event) => setLayoutDraft((current) => ({ ...current, series_column: event.target.value || null }))} disabled={categoricalColumns.length < 2}>
-                                <option value="">No stacked series</option>
-                                {categoricalColumns.filter((column) => column.name !== (layoutDraft.category_column || selectedDistributionColumn?.name)).map((column) => <option key={column.name} value={column.name}>{column.name}</option>)}
-                            </select>
-                        </label>
-                        <label>Stacked chart style
-                            <select aria-label="Stacked chart style" value={layoutDraft.stacked_chart || "none"} onChange={(event) => setLayoutDraft((current) => ({ ...current, stacked_chart: event.target.value }))} disabled={!stackedChart}>
-                                <option value="none">Off</option><option value="bar">Stacked bar</option><option value="area">Stacked area</option>
-                            </select>
-                        </label>
-                        <label>Numeric profile column
-                            <select
-                                aria-label="Numeric profile column"
-                                value={layoutDraft.numeric_column || selectedNumericColumn?.name || ""}
-                                onChange={(event) => setLayoutDraft((current) => ({ ...current, numeric_column: event.target.value || null }))}
-                                disabled={!numericColumns.length}
-                            >
-                                {numericColumns.map((column) => <option key={column.name} value={column.name}>{column.name}</option>)}
-                                {!numericColumns.length && <option value="">No numeric columns</option>}
-                            </select>
-                        </label>
-                    </div>
-                    <div className="dashboard-editor-actions">
-                        <button className="workspace-primary-button" type="button" onClick={() => saveDashboardLayout()} disabled={isSavingDashboard || !layoutDraft.title.trim()}>{isSavingDashboard ? "Saving…" : "Save dashboard"}</button>
-                        <input className="dashboard-template-name" aria-label="New template name" placeholder="Template name" value={templateName} onChange={(event) => setTemplateName(event.target.value)} />
-                        <button type="button" className="workspace-analysis-button" onClick={saveDashboardTemplate} disabled={!templateName.trim()}>Save as template</button>
-                        {dashboardTemplates.map((template) => <button type="button" className="dashboard-template-delete" key={template.id} onClick={() => deleteDashboardTemplate(template.id)} aria-label={`Delete ${template.name}`}>Delete {template.name}</button>)}
-                        <button type="button" className="report-preview-close" onClick={cancelDashboardEdit} disabled={isSavingDashboard}>Cancel</button>
-                    </div>
-                </section>}
-                <section className="metric-grid" aria-label="Workspace summary">{selectedMetrics.map((metric) => <article className={`metric-card metric-${metric.tone}`} key={metric.label}><div className="metric-card-head" /><p>{metric.label}</p><strong>{metric.value}</strong><small>{metric.note}</small></article>)}</section>
-                {analysis && <section className="dashboard-context-strip" aria-label="Dashboard context">
-                    <div><span>Dataset</span><strong>{dataset?.name || "Selected dataset"}</strong></div>
-                    <div><span>Trend signal</span><strong>{trendDateColumn && trendMeasureColumn ? `${formatColumnName(trendMeasureColumn)} over time` : "No time series detected"}</strong></div>
-                    <div><span>Analysis scope</span><strong>{formatValue(analysis.results.row_count)} records · {formatValue(analysis.results.column_count)} fields</strong></div>
-                </section>}
+                {!analysis && <section className="metric-grid" aria-label="Workspace summary">{selectedMetrics.map((metric) => <article className={`metric-card metric-${metric.tone}`} key={metric.label}><div className="metric-card-head" /><p>{metric.label}</p><strong>{metric.value}</strong><small>{metric.note}</small></article>)}</section>}
+
+                {analysis && <div className="workspace-content-grid dataset-dashboard-grid dashboard-controls-grid">
+                    <article className="dashboard-panel dataset-chart-panel">
+                        <div className="panel-heading"><div><h2>Dashboard filters</h2><p>Refine every generated metric using filters derived from this dataset.</p></div></div>
+                        <div className="dashboard-filter-grid">
+                            {(analysis.results.filters || []).map((filter) => {
+                                const value = analysisFilters[filter.column];
+                                if (filter.type === "multiselect") return <label key={filter.column}>{formatColumnName(filter.column)}<select multiple value={value || []} onChange={(event) => setAnalysisFilters((current) => ({ ...current, [filter.column]: [...event.target.selectedOptions].map((option) => option.value) }))}><option value="" disabled>Hold Ctrl to select multiple values</option>{filter.options.map((option) => <option key={option} value={option}>{option}</option>)}</select></label>;
+                                if (filter.type === "numeric_range") return <div className="dashboard-range-filter" key={filter.column}><span>{formatColumnName(filter.column)}</span><label>{formatColumnName(filter.column)} minimum<input aria-label={`${formatColumnName(filter.column)} minimum`} type="number" min={filter.minimum} max={filter.maximum} value={value?.min ?? ""} placeholder={String(filter.minimum)} onChange={(event) => setAnalysisFilters((current) => ({ ...current, [filter.column]: { ...(current[filter.column] || {}), min: event.target.value } }))} /></label><label>{formatColumnName(filter.column)} maximum<input aria-label={`${formatColumnName(filter.column)} maximum`} type="number" min={filter.minimum} max={filter.maximum} value={value?.max ?? ""} placeholder={String(filter.maximum)} onChange={(event) => setAnalysisFilters((current) => ({ ...current, [filter.column]: { ...(current[filter.column] || {}), max: event.target.value } }))} /></label></div>;
+                                return <div className="dashboard-range-filter" key={filter.column}><span>{formatColumnName(filter.column)}</span><label>{formatColumnName(filter.column)} start<input aria-label={`${formatColumnName(filter.column)} start`} type="date" value={value?.start || ""} onChange={(event) => setAnalysisFilters((current) => ({ ...current, [filter.column]: { ...(current[filter.column] || {}), start: event.target.value } }))} /></label><label>{formatColumnName(filter.column)} end<input aria-label={`${formatColumnName(filter.column)} end`} type="date" value={value?.end || ""} onChange={(event) => setAnalysisFilters((current) => ({ ...current, [filter.column]: { ...(current[filter.column] || {}), end: event.target.value } }))} /></label></div>;
+                            })}
+                        </div>
+                        <div className="dashboard-filter-actions"><button className="workspace-secondary-button" type="button" onClick={applyAnalysisFilters} disabled={isApplyingFilters}>{isApplyingFilters ? "Applying…" : "Apply filters"}</button><button className="workspace-secondary-button" type="button" onClick={resetAnalysisFilters} disabled={isApplyingFilters}>Reset</button>{filterMessage && <span role="status">{filterMessage}</span>}</div>
+                    </article>
+                    <article className="dashboard-panel dataset-chart-panel">
+                        <div className="panel-heading"><div><h2>Build a chart</h2><p>Choose fields from this dataset to create a custom chart.</p></div></div>
+                        <div className="dashboard-filter-grid">
+                            <label>Dimension<select value={manualChartDimension} onChange={(event) => setManualChartConfig((current) => ({ ...current, dimension: event.target.value }))}><option value="">Choose a column</option>{analysisColumns.filter((column) => column.inferred_type !== "empty").map((column) => <option key={column.name} value={column.name}>{column.name}</option>)}</select></label>
+                            <label>Measure<select value={manualChartConfig.measure} onChange={(event) => setManualChartConfig((current) => ({ ...current, measure: event.target.value }))}><option value="">Count records</option>{analysisColumns.filter((column) => column.inferred_type === "numeric").map((column) => <option key={column.name} value={column.name}>{column.name}</option>)}</select></label>
+                            <label>Aggregation<select value={manualChartConfig.aggregation} onChange={(event) => setManualChartConfig((current) => ({ ...current, aggregation: event.target.value }))}><option value="sum">Sum</option><option value="average">Average</option><option value="count">Count</option><option value="min">Minimum</option><option value="max">Maximum</option></select></label>
+                            <label>Chart type<select value={manualChartConfig.chart_type} onChange={(event) => setManualChartConfig((current) => ({ ...current, chart_type: event.target.value }))}><option value="bar">Bar</option><option value="line">Line</option><option value="area">Area</option><option value="pie">Pie</option><option value="donut">Donut</option><option value="scatter">Scatter</option><option value="histogram">Histogram</option></select></label>
+                        </div>
+                        <div className="dashboard-filter-actions"><button className="workspace-secondary-button" type="button" onClick={createManualChart} disabled={!manualChartDimension || isCreatingChart}>{isCreatingChart ? "Creating…" : "Create chart"}</button>{manualChartMessage && <span role="alert">{manualChartMessage}</span>}</div>
+                        {manualChart && <ManualChartPreview chart={manualChart} />}
+                    </article>
+                </div>}
 
                 {analysis && targetSummary && <section className="outcome-dashboard" aria-label="Outcome dashboard">
-                    <div className="outcome-header"><p className="dashboard-eyebrow">GENERATED ANALYTICAL DASHBOARD</p><h2>{formatColumnName(targetSummary.column)} analysis</h2><p>{formatValue(analysis.results.row_count)} records. Bars show the share of each group recorded as {targetSummary.positive_label.toLowerCase()}.</p></div>
-                    <div className="outcome-kpi-grid">
-                        <article><span>Records</span><strong>{formatValue(analysis.results.row_count)}</strong><small>in current selection</small></article>
-                        <article><span>{formatColumnName(targetSummary.column)} rate</span><strong>{targetSummary.positive_rate}%</strong><small>{formatValue(targetSummary.positive_count)} records</small></article>
-                        <article><span>Average {analysis.results.supporting_metrics?.average?.column ? formatColumnName(analysis.results.supporting_metrics.average.column) : "value"}</span><strong>{analysis.results.supporting_metrics?.average?.value !== undefined ? formatValue(analysis.results.supporting_metrics.average.value) : "—"}</strong><small>from current data</small></article>
-                        <article><span>Median {analysis.results.supporting_metrics?.median?.column ? formatColumnName(analysis.results.supporting_metrics.median.column) : "value"}</span><strong>{analysis.results.supporting_metrics?.median?.value !== undefined ? formatValue(analysis.results.supporting_metrics.median.value) : "—"}</strong><small>{analysisQualityScore === null ? "quality unavailable" : `${analysisQualityScore}% complete`}</small></article>
+                    <div className="outcome-header"><p className="dashboard-eyebrow">GENERATED ANALYTICAL DASHBOARD</p><h2>{formatColumnName(targetSummary.column)} outcome dashboard</h2><p>Explore the overall outcome and how it varies across groups in this dataset.</p></div>
+                    <div className="outcome-overview-grid">
+                        <article className="outcome-rate-card">
+                            <OutcomeRateGauge rate={targetSummary.positive_rate} label={targetSummary.positive_label} />
+                            <div className="outcome-rate-copy"><h3>Overall {formatColumnName(targetSummary.column)} rate</h3><p>{formatValue(targetSummary.positive_count)} of {formatValue(analysis.results.row_count)} records are marked <strong>{targetSummary.positive_label}</strong>.</p></div>
+                            <div className="outcome-class-counts" aria-label="Outcome counts">
+                                {Object.entries(targetSummary.class_counts || {}).map(([label, count]) => (
+                                    <div key={label} className={label.toLowerCase() === targetSummary.positive_label.toLowerCase() ? "outcome-class-positive" : ""}>
+                                        <strong>{formatValue(count)}</strong><span>{label}</span>
+                                    </div>
+                                ))}
+                            </div>
+                        </article>
+                        <div className="outcome-kpi-grid">
+                            <article><span>Records analyzed</span><strong>{formatValue(analysis.results.row_count)}</strong><small>In the current selection</small></article>
+                            <article><span>Average {analysis.results.supporting_metrics?.average?.column ? formatColumnName(analysis.results.supporting_metrics.average.column) : "value"}</span><strong>{analysis.results.supporting_metrics?.average?.value !== undefined ? formatValue(analysis.results.supporting_metrics.average.value) : "—"}</strong><small>{analysis.results.supporting_metrics?.average?.column || "No suitable field detected"}</small></article>
+                            <article><span>Median {analysis.results.supporting_metrics?.median?.column ? formatColumnName(analysis.results.supporting_metrics.median.column) : "value"}</span><strong>{analysis.results.supporting_metrics?.median?.value !== undefined ? formatValue(analysis.results.supporting_metrics.median.value) : "—"}</strong><small>{analysis.results.supporting_metrics?.median?.column || "No suitable field detected"}</small></article>
+                            <article><span>Data completeness</span><strong>{analysisQualityScore === null ? "—" : `${analysisQualityScore}%`}</strong><small>{formatValue(analysis.results.missing_cells)} missing cells · {formatValue(analysis.results.duplicate_rows)} duplicates</small></article>
+                        </div>
                     </div>
                     {analysis.results.analytical_warnings?.map((warning) => <div className="outcome-warning" role="note" key={warning}>{warning}</div>)}
-                    <div className="outcome-segment-grid">{segmentCharts.map((chart) => <article className="outcome-segment-card" key={chart.dimension}><h3>{chart.title}</h3><p>{chart.subtitle}</p><div className="outcome-bar-list">{chart.points.map((point) => <div className="outcome-bar-row" key={point.label}><span className="outcome-label" title={point.label}>{point.label}</span><span className="outcome-track"><span style={{ width: `${Math.max(1, point.rate)}%` }} /></span><strong>{point.rate}%</strong><small>{formatValue(point.count)}</small></div>)}</div><div className="outcome-average-line" style={{ left: `${targetSummary.positive_rate}%` }} /></article>)}</div>
+                    <div className="outcome-segment-grid">{segmentCharts.map((chart) => <article className="outcome-segment-card" key={chart.dimension}>
+                        <div className="outcome-segment-heading"><div><h3>{chart.title}</h3><p>{chart.subtitle}</p></div><span className="outcome-segment-benchmark">Overall <strong>{targetSummary.positive_rate}%</strong></span></div>
+                        <div className="outcome-bar-list">{chart.points.map((point) => <div className="outcome-bar-row" key={point.label}>
+                            <span className="outcome-label" title={point.label}>{point.label}</span>
+                            <span className="outcome-track"><span style={{ width: `${Math.max(1, point.rate)}%` }} /></span>
+                            <strong>{point.rate}%</strong>
+                            <small>{formatValue(point.count)}{point.count < MIN_SEGMENT_SAMPLE_SIZE ? " · small sample" : ""}</small>
+                        </div>)}</div>
+                    </article>)}</div>
+                    <div className="outcome-detail-grid">
+                        <article className="outcome-detail-card">
+                            <div className="outcome-section-heading"><div><h3>Segment explorer</h3><p>Compare one group with the dataset-wide outcome rate.</p></div></div>
+                            {segmentExplorerChart && segmentExplorerPoint ? <>
+                                <div className="outcome-explorer-controls">
+                                    <label>Segment by<select aria-label="Segment by" value={segmentExplorerChart.dimension} onChange={(event) => {
+                                        setSegmentExplorerDimension(event.target.value);
+                                        setSegmentExplorerLabel("");
+                                    }}>
+                                        {availableSegmentCharts.map((chart) => <option key={chart.dimension} value={chart.dimension}>{chart.title}</option>)}
+                                    </select></label>
+                                    <label>Group<select aria-label="Segment group" value={segmentExplorerPoint.label} onChange={(event) => setSegmentExplorerLabel(event.target.value)}>
+                                        {segmentExplorerChart.points.map((point) => <option key={point.label} value={point.label}>{point.label}</option>)}
+                                    </select></label>
+                                </div>
+                                <div className="outcome-explorer-result">
+                                    <OutcomeRateGauge rate={segmentExplorerPoint.rate} label={targetSummary.positive_label} />
+                                    <div><strong>{formatValue(segmentExplorerPoint.count)} matching records</strong>
+                                        <p>{segmentExplorerPoint.rate}% marked {targetSummary.positive_label} in {segmentExplorerPoint.label}.</p>
+                                        <p className="outcome-explorer-delta">{Math.abs(segmentExplorerPoint.rate - targetSummary.positive_rate).toFixed(1)} points {segmentExplorerPoint.rate > targetSummary.positive_rate ? "above" : segmentExplorerPoint.rate < targetSummary.positive_rate ? "below" : "at"} the overall rate.</p>
+                                        {segmentExplorerPoint.count < MIN_SEGMENT_SAMPLE_SIZE && <p className="outcome-sample-warning">Small group size; treat this comparison as exploratory.</p>}
+                                    </div>
+                                </div>
+                            </> : <p className="outcome-muted-note">No suitable groups were found for a segment comparison.</p>}
+                            <p className="outcome-caveat">Group patterns describe these records; they do not predict individuals or prove cause.</p>
+                        </article>
+                        <article className="outcome-detail-card">
+                            <div className="outcome-section-heading"><div><h3>Findings to review</h3><p>Highlights use groups with at least {MIN_SEGMENT_SAMPLE_SIZE} records.</p></div></div>
+                            <div className="outcome-findings-list">
+                                {highestSegment ? <div><span>Highest observed rate</span><p><strong>{highestSegment.label}</strong> in {formatColumnName(highestSegment.dimensionTitle)}: {highestSegment.rate}% across {formatValue(highestSegment.count)} records.</p><small>Review the pattern against the source data and relevant context before taking action.</small></div> : <p>No segment meets the minimum group size for a reliable comparison.</p>}
+                                {lowestSegment && <div><span>Lowest observed rate</span><p><strong>{lowestSegment.label}</strong> in {formatColumnName(lowestSegment.dimensionTitle)}: {lowestSegment.rate}% across {formatValue(lowestSegment.count)} records.</p><small>Check group size and data quality; a lower rate does not establish a protective cause.</small></div>}
+                                {analysis.results.missing_cells > 0 && <div><span>Data limitation</span><p>{formatValue(analysis.results.missing_cells)} cells are missing and may affect group comparisons.</p><small>Review missingness before interpreting differences.</small></div>}
+                            </div>
+                        </article>
+                    </div>
+                    <aside className="outcome-about-data">
+                        <h3>About this data</h3>
+                        <p>{formatValue(analysis.results.row_count)} records across {formatValue(analysis.results.column_count)} fields, with {formatValue(analysis.results.missing_cells)} missing cells and {formatValue(analysis.results.duplicate_rows)} duplicate rows.</p>
+                        <p>The outcome is the recorded value of <strong>{formatColumnName(targetSummary.column)}</strong>. Results are descriptive group summaries, not causal conclusions or individual predictions.</p>
+                    </aside>
                 </section>}
 
-                {analysis ? (
+                {analysis ? (targetSummary ? null : (
+                    <section className="outcome-dashboard generic-data-dashboard" aria-label="Dataset overview dashboard">
+                        <div className="outcome-header"><p className="dashboard-eyebrow">GENERATED ANALYTICAL DASHBOARD</p><h2>{dataset?.name || "Dataset"} dashboard</h2><p>Explore patterns, summaries, and data quality in this dataset.</p></div>
+                        <div className="outcome-overview-grid">
+                            <article className="outcome-rate-card generic-data-summary">
+                                <div className="generic-record-total"><strong>{formatValue(analysis.results.row_count)}</strong><span>records</span></div>
+                                <div className="outcome-rate-copy"><h3>Dataset snapshot</h3><p>{formatValue(analysis.results.column_count)} fields analyzed, including {numericColumns.length} numeric and {categoricalColumns.length} categorical fields.</p></div>
+                                <div className="outcome-class-counts" aria-label="Field types">
+                                    <div><strong>{numericColumns.length}</strong><span>Numeric fields</span></div>
+                                    <div><strong>{categoricalColumns.length}</strong><span>Categorical fields</span></div>
+                                </div>
+                            </article>
+                            <div className="outcome-kpi-grid">
+                                {selectedMetrics.map((metric) => <article key={metric.label}><span>{metric.label}</span><strong>{metric.value}</strong><small>{metric.note}</small></article>)}
+                            </div>
+                        </div>
                     <div className="workspace-content-grid dataset-dashboard-grid">
                         {trend.length > 0 && <article className="dashboard-panel dataset-chart-panel dashboard-trend-panel">
                             <div className="panel-heading"><div><h2>{formatColumnName(trendMeasureColumn)} over time</h2><p>{formatColumnName(trendDateColumn)} trend with clickable period drill-down.</p></div><div className="dataset-chart-heading-controls"><label className="dataset-chart-select">Chart style<select aria-label="Trend chart style" value={trendChartType} onChange={(event) => setTrendChartType(event.target.value)}><option value="bar">Bars</option><option value="area">Area</option></select></label><label className="dataset-chart-select">Range<select aria-label="Trend range" value={trendRange} onChange={(event) => setTrendRange(event.target.value)}><option value="all">All periods</option><option value="6">Last 6</option><option value="3">Last 3</option></select></label></div></div>
@@ -1358,40 +1436,15 @@ function SingleDatasetDashboard() {
                                 </tr>)}</tbody>
                             </table></div>
                         </article>}
-                        {(analysisView === "overview" || analysisView === "summary") && visibleWidgets.has("correlations") && <article className="dashboard-panel dataset-chart-panel dataset-correlation-panel">
-                            <div className="panel-heading"><div><h2>Relationships between measures</h2><p>How numeric fields move together.</p></div></div>
-                            <CorrelationHeatmap correlations={analysis.results.correlations} />
+                        {(analysisView === "overview" || analysisView === "summary") && visibleWidgets.has("data-quality") && <article className="dashboard-panel dataset-chart-panel dataset-quality-panel">
+                            <div className="panel-heading"><div><h2>Data quality checks</h2><p>Review missing data, duplicate rows, and detected findings.</p></div></div>
+                            <DataQualitySummary results={analysis.results} issues={qualityIssues} />
                         </article>}
                         {(analysisView === "overview" || analysisView === "summary") && <article className="dashboard-panel dataset-chart-panel">
-                            <div className="panel-heading"><div><h2>Build a chart</h2><p>Choose fields from this dataset to create a custom chart.</p></div></div>
-                            <div className="dashboard-filter-grid">
-                                <label>Dimension<select value={manualChartConfig.dimension} onChange={(event) => setManualChartConfig((current) => ({ ...current, dimension: event.target.value }))}><option value="">Choose a column</option>{analysisColumns.filter((column) => column.inferred_type !== "empty").map((column) => <option key={column.name} value={column.name}>{column.name}</option>)}</select></label>
-                                <label>Measure<select value={manualChartConfig.measure} onChange={(event) => setManualChartConfig((current) => ({ ...current, measure: event.target.value }))}><option value="">Count records</option>{analysisColumns.filter((column) => column.inferred_type === "numeric").map((column) => <option key={column.name} value={column.name}>{column.name}</option>)}</select></label>
-                                <label>Aggregation<select value={manualChartConfig.aggregation} onChange={(event) => setManualChartConfig((current) => ({ ...current, aggregation: event.target.value }))}><option value="sum">Sum</option><option value="average">Average</option><option value="count">Count</option><option value="min">Minimum</option><option value="max">Maximum</option></select></label>
-                                <label>Chart type<select value={manualChartConfig.chart_type} onChange={(event) => setManualChartConfig((current) => ({ ...current, chart_type: event.target.value }))}><option value="bar">Bar</option><option value="line">Line</option><option value="area">Area</option><option value="pie">Pie</option><option value="donut">Donut</option><option value="scatter">Scatter</option><option value="histogram">Histogram</option></select></label>
-                            </div>
-                            <div className="dashboard-filter-actions"><button className="workspace-secondary-button" type="button" onClick={createManualChart} disabled={!manualChartConfig.dimension}>Create chart</button>{manualChartMessage && <span>{manualChartMessage}</span>}</div>
-                            {manualChart && <div className="dataset-chart-bars" aria-label={`Custom ${manualChart.chart_type} chart`}>
-                                {manualChart.points.map((point) => <div className="dataset-chart-row" key={point.label}><span className="dataset-chart-label" title={point.label}>{point.label}</span><span className="dataset-chart-track"><span className="dataset-chart-bar" style={{ width: `${Math.max(2, point.value / Math.max(1, ...manualChart.points.map((item) => item.value)) * 100)}%` }} /></span><strong>{formatValue(point.value)}</strong></div>)}
-                            </div>}
-                        </article>}
-                        {(analysisView === "overview" || analysisView === "summary") && <article className="dashboard-panel dataset-chart-panel">
-                            <div className="panel-heading"><div><h2>Dashboard filters</h2><p>Refine every generated metric using filters derived from this dataset.</p></div></div>
-                            <div className="dashboard-filter-grid">
-                                {(analysis.results.filters || []).map((filter) => {
-                                    const value = analysisFilters[filter.column];
-                                    if (filter.type === "multiselect") return <label key={filter.column}>{formatColumnName(filter.column)}<select multiple value={value || []} onChange={(event) => setAnalysisFilters((current) => ({ ...current, [filter.column]: [...event.target.selectedOptions].map((option) => option.value) }))}>{filter.options.map((option) => <option key={option} value={option}>{option}</option>)}</select></label>;
-                                    if (filter.type === "numeric_range") return <label key={filter.column}>{formatColumnName(filter.column)}<input type="number" min={filter.minimum} max={filter.maximum} value={value?.min ?? ""} placeholder={`${filter.minimum}–${filter.maximum}`} onChange={(event) => setAnalysisFilters((current) => ({ ...current, [filter.column]: { ...(current[filter.column] || {}), min: event.target.value } }))} /></label>;
-                                    return <label key={filter.column}>{formatColumnName(filter.column)}<input type="date" value={value?.start || ""} onChange={(event) => setAnalysisFilters((current) => ({ ...current, [filter.column]: { ...(current[filter.column] || {}), start: event.target.value } }))} /></label>;
-                                })}
-                            </div>
-                            <div className="dashboard-filter-actions"><button className="workspace-secondary-button" type="button" onClick={applyAnalysisFilters}>Apply filters</button><button className="workspace-secondary-button" type="button" onClick={resetAnalysisFilters}>Reset</button>{filterMessage && <span>{filterMessage}</span>}</div>
-                        </article>}
-                        {(analysisView === "overview" || analysisView === "summary") && <article className="dashboard-panel dataset-chart-panel">
-                            <div className="panel-heading"><div><h2>Recommended analysis</h2><p>Charts selected from the detected data types and available relationships.</p></div></div>
-                            {analysis.results.chart_recommendations?.length ? (
+                            <div className="panel-heading"><div><h2>Recommended analysis</h2><p>Charts selected from the detected data types and available fields.</p></div></div>
+                            {chartRecommendations.length ? (
                                 <ul className="dataset-recommendation-list">
-                                    {analysis.results.chart_recommendations.map((recommendation) => <li key={`${recommendation.chart_type}-${recommendation.title}`}><strong>{recommendation.title}</strong><span>{formatColumnName(recommendation.chart_type)} · {recommendation.aggregation || "descriptive"}</span></li>)}
+                                    {chartRecommendations.map((recommendation) => <li key={`${recommendation.chart_type}-${recommendation.title}`}><strong>{recommendation.title}</strong><span>{formatColumnName(recommendation.chart_type)} · {recommendation.aggregation || "descriptive"}</span></li>)}
                                 </ul>
                             ) : <p className="dataset-chart-empty">There are not enough compatible fields for an automatic chart recommendation.</p>}
                             {analysis.results.filters?.length > 0 && <p className="dataset-chart-caption">Available filters: {analysis.results.filters.map((filter) => filter.column).join(", ")}</p>}
@@ -1410,13 +1463,14 @@ function SingleDatasetDashboard() {
                             </ul>
                         </article>}
                     </div>
-                ) : (
+                    </section>
+                )) : (
                     <div className="workspace-content-grid">
                         <article className="dashboard-panel dataset-empty-panel">
                             <h2>{dataset ? "Your dataset is ready" : "Your dashboard is ready"}</h2>
                             <p>{dataset ? `${dataset.name} is uploaded. Generate a dashboard to create charts, column insights, and quality findings.` : "Upload a dataset, then choose Generate dashboard to create charts and quality insights from your data."}</p>
                             {dataset
-                                ? <button className="workspace-primary-button" type="button" onClick={runAnalysis} disabled={isAnalyzing}>{isAnalyzing ? "Generating dashboard…" : "Generate dashboard"}</button>
+                                ? <button className="workspace-primary-button" type="button" onClick={runAnalysis} disabled={isAnalyzing}>Generate dashboard</button>
                                 : <Link className="workspace-primary-button" to="/upload">Upload dataset</Link>}
                         </article>
                         {analysisView === "overview" && <article className="dashboard-panel dataset-insight-panel">
