@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { apiRequest } from "../api/client";
 import "./Home.css";
 
@@ -125,7 +125,7 @@ function LinePlot({ series, categories, unit = "" }) {
     const x0 = 60, x1 = 600, y0 = 18, y1 = 145;
     const px = (i) => x0 + (categories.length < 2 ? .5 : i / (categories.length - 1)) * (x1 - x0);
     const py = (v) => y1 - (v / max) * (y1 - y0);
-    const colors = ["#456f50", "#879aab"];
+    const colors = ["#1764a0", "#8ea8ba"];
     return <svg className="generic-chart-svg" viewBox="0 0 620 180" role="img" aria-label={`Line chart across ${categories.join(", ")}`}>
         {[0, .25, .5, .75, 1].map((f) => <g key={f}><path className="generic-gridline" d={`M${x0} ${y1 - f * (y1 - y0)}H${x1}`}/><text className="generic-label" x={x0 - 8} y={y1 - f * (y1 - y0) + 3} textAnchor="end">{Math.round(max * f)}{unit}</text></g>)}
         {series.map((item, si) => <g key={item.name}><polyline points={item.values.map((v, i) => `${px(i)},${py(v)}`).join(" ")} fill="none" stroke={colors[si % colors.length]} strokeWidth="3" strokeDasharray={item.name.toLowerCase().includes("normal") ? "6 5" : undefined}/>{item.values.map((v, i) => <circle key={i} cx={px(i)} cy={py(v)} r="4" fill={colors[si % colors.length]}><title>{item.name} {categories[i]}: {v}{unit}</title></circle>)}</g>)}
@@ -139,7 +139,7 @@ function BarPlot({ items, unit = "" }) {
     const left = 160, right = 595, zero = left + (0 - min) / span * (right - left);
     const height = Math.max(165, items.length * 27 + 30);
     return <svg className="generic-chart-svg" style={{ height }} viewBox={`0 0 620 ${height}`} role="img" aria-label={`Bar chart: ${items.map((d) => `${d.label} ${d.display || d.value}`).join(", ")}`}>
-        <path className="generic-axis" d={`M${zero} 18V${height - 12}`}/>{items.map((item, i) => { const yy = 24 + i * 27, end = left + (item.value - min) / span * (right - left), width = Math.abs(end - zero), negative = item.value < 0, text = item.display || `${item.value}${unit}`; return <g key={item.label}><text className="generic-label" x="0" y={yy + 11}>{item.label}</text><rect x={negative ? zero - width : zero} y={yy} width={Math.max(2, width)} height="13" rx="2" fill={negative ? "#a27d67" : "#456f50"}/><text className="generic-value" x={negative ? Math.max(left, zero - width - 5) : Math.min(right - 5, zero + width + 5)} y={yy + 11} textAnchor={negative ? "end" : "start"}>{text}</text></g>; })}
+        <path className="generic-axis" d={`M${zero} 18V${height - 12}`}/>{items.map((item, i) => { const yy = 24 + i * 27, end = left + (item.value - min) / span * (right - left), width = Math.abs(end - zero), negative = item.value < 0, text = item.display || `${item.value}${unit}`; return <g key={item.label}><text className="generic-label" x="0" y={yy + 11}>{item.label}</text><rect x={negative ? zero - width : zero} y={yy} width={Math.max(2, width)} height="13" rx="2" fill={negative ? "#bd8062" : "#377dad"}/><text className="generic-value" x={negative ? Math.max(left, zero - width - 5) : Math.min(right - 5, zero + width + 5)} y={yy + 11} textAnchor={negative ? "end" : "start"}>{text}</text></g>; })}
     </svg>;
 }
 
@@ -151,7 +151,7 @@ function DistributionPlot({ type }) {
         const baseline = 139;
         return <svg className="generic-chart-svg" viewBox="0 0 620 180" role="img" aria-label="Histogram of pupil–teacher ratios across 36 states and union territories.">
             {[0, 5, 10, 15].map((v) => <g key={v}><path className="generic-gridline" d={`M64 ${baseline - v * 6}H600`}/><text className="generic-label" x="56" y={baseline - v * 6 + 3} textAnchor="end">{v}</text></g>)}
-            {bins.map((bin, i) => { const x = 70 + i * 106, height = bin.value / maxCount * 90; return <g key={bin.low}><rect x={x} y={baseline - height} width="104" height={height} fill="#6e8e72" stroke="#fff" strokeWidth="2"><title>{bin.low} to {bin.high} pupils per teacher: {bin.value} states/UTs</title></rect><text className="generic-value" x={x + 52} y={baseline - height - 5} textAnchor="middle">{bin.value}</text><text className="generic-label" x={x + 52} y="155" textAnchor="middle">{bin.low}–{bin.high}</text></g>; })}
+            {bins.map((bin, i) => { const x = 70 + i * 106, height = bin.value / maxCount * 90; return <g key={bin.low}><rect x={x} y={baseline - height} width="104" height={height} fill="#78a9cc" stroke="#fff" strokeWidth="2"><title>{bin.low} to {bin.high} pupils per teacher: {bin.value} states/UTs</title></rect><text className="generic-value" x={x + 52} y={baseline - height - 5} textAnchor="middle">{bin.value}</text><text className="generic-label" x={x + 52} y="155" textAnchor="middle">{bin.low}–{bin.high}</text></g>; })}
             <text className="generic-label" x="330" y="176" textAnchor="middle">Pupils per teacher · number of states/UTs</text>
         </svg>;
     }
@@ -159,7 +159,7 @@ function DistributionPlot({ type }) {
     const low = sorted[0], high = sorted[sorted.length - 1], q1 = q(.25), median = q(.5), q3 = q(.75), scale = (v) => 70 + v / 40 * 500;
     return <svg className="generic-chart-svg" viewBox="0 0 620 180" role="img" aria-label={`Boxplot, pupil–teacher ratio across 36 states and union territories: min ${low}, Q1 ${q1.toFixed(1)}, median ${median.toFixed(1)}, Q3 ${q3.toFixed(1)}, max ${high}`}>
         {[0, 10, 20, 30, 40].map((v) => <g key={v}><path className="generic-gridline" d={`M${scale(v)} 32V132`}/><text className="generic-label" x={scale(v)} y="151" textAnchor="middle">{v}</text></g>)}
-        <path d={`M${scale(low)} 82H${scale(high)} M${scale(low)} 70V94 M${scale(high)} 70V94`} fill="none" stroke="#456f50" strokeWidth="2"/><rect x={scale(q1)} y="62" width={scale(q3) - scale(q1)} height="40" fill="#dce9dd" stroke="#456f50"/><path d={`M${scale(median)} 62V102`} stroke="#a27d67" strokeWidth="3"/><text className="generic-label" x="320" y="174" textAnchor="middle">Pupils per teacher · 36 states/UTs</text>
+        <path d={`M${scale(low)} 82H${scale(high)} M${scale(low)} 70V94 M${scale(high)} 70V94`} fill="none" stroke="#377dad" strokeWidth="2"/><rect x={scale(q1)} y="62" width={scale(q3) - scale(q1)} height="40" fill="#dcebf7" stroke="#377dad"/><path d={`M${scale(median)} 62V102`} stroke="#e78b32" strokeWidth="3"/><text className="generic-label" x="320" y="174" textAnchor="middle">Pupils per teacher · 36 states/UTs</text>
     </svg>;
 }
 
@@ -168,13 +168,13 @@ function ScatterPlot() {
     const x = (v) => 75 + v / 900 * 500, y = (v) => 145 - v / 40 * 120;
     return <svg className="generic-chart-svg" viewBox="0 0 620 185" role="img" aria-label="Scatter plot of average enrolment per school and pupils per teacher for four regions.">
         {[0, 10, 20, 30, 40].map((v) => <g key={v}><path className="generic-gridline" d={`M75 ${y(v)}H575`}/><text className="generic-label" x="65" y={y(v) + 3} textAnchor="end">{v}</text></g>)}
-        <path className="generic-axis" d="M75 20V145H575"/>{points.map((p) => <g key={p.label}><circle cx={x(p.x)} cy={y(p.y)} r="6" fill="#456f50"><title>{p.label}: {p.x} enrolments per school, {p.y} pupils per teacher</title></circle><text className="generic-label" x={x(p.x) + 8} y={y(p.y) - 7}>{p.label}</text></g>)}
+        <path className="generic-axis" d="M75 20V145H575"/>{points.map((p) => <g key={p.label}><circle cx={x(p.x)} cy={y(p.y)} r="6" fill="#377dad"><title>{p.label}: {p.x} enrolments per school, {p.y} pupils per teacher</title></circle><text className="generic-label" x={x(p.x) + 8} y={y(p.y) - 7}>{p.label}</text></g>)}
         <text className="generic-label" x="325" y="178" textAnchor="middle">Average enrolment per school</text><text className="generic-label" transform="translate(15 85) rotate(-90)" textAnchor="middle">Pupils per teacher</text>
     </svg>;
 }
 
 function DonutPlot({ items }) {
-    const total = items.reduce((sum, item) => sum + item.value, 0), colors = ["#456f50", "#879aab", "#b18a5d", "#9a7895"];
+    const total = items.reduce((sum, item) => sum + item.value, 0), colors = ["#1764a0", "#70a7ca", "#e78b32", "#8296a5"];
     let angle = -Math.PI / 2;
     const arcs = items.map((item, i) => { const end = angle + item.value / total * Math.PI * 2, r = 61, inner = 35, cx = 145, cy = 85; const point = (radius, a) => [cx + radius * Math.cos(a), cy + radius * Math.sin(a)]; const [x1, y1] = point(r, angle), [x2, y2] = point(r, end), [ix2, iy2] = point(inner, end), [ix1, iy1] = point(inner, angle); const large = end - angle > Math.PI ? 1 : 0; const d = `M${x1} ${y1} A${r} ${r} 0 ${large} 1 ${x2} ${y2} L${ix2} ${iy2} A${inner} ${inner} 0 ${large} 0 ${ix1} ${iy1} Z`; angle = end; return <path key={item.label} d={d} fill={colors[i % colors.length]}><title>{item.label}: {(item.value / total * 100).toFixed(1)}%</title></path>; });
     return <svg className="generic-chart-svg" viewBox="0 0 620 180" role="img" aria-label={`Donut chart: ${items.map((item) => `${item.label} ${(item.value / total * 100).toFixed(1)} percent`).join(", ")}`}>
@@ -205,6 +205,30 @@ const topicCards = [
     { key: "education", category: "Education", title: "Schools, enrolment and teachers", measures: "Schools, enrolment, teachers and pupil–teacher ratios by region.", example: "Compare staffing ratios with school enrolment, then inspect the state-level distribution.", link: examples.education.sourceUrl, linkText: "Open UDISE+ 2023–24 report →" },
     { key: "health", category: "Health · Population", title: "Health and family indicators", measures: "Health, nutrition and household indicators from NFHS survey rounds.", example: "Institutional births rose between NFHS-4 and NFHS-5 in India and Bihar.", link: examples.health.sourceUrl, linkText: "Open NFHS-5 state fact sheets →" },
     { key: "aqi", category: "Environment · Cities", title: "Air quality by station and date", measures: "Station AQI, pollutant readings and category by location and observation time.", example: "See CPCB AQI bands and ranges; use the dashboard for current station readings.", link: examples.aqi.sourceUrl, linkText: "Open CPCB national AQI dashboard →" },
+];
+
+// Official UCI catalogue references; these are source links, not datasets preloaded in ADP.
+const openDatasetExamples = [
+    ["Education", "Student Performance", "Compare grades by study time, absences, or family support.", 320],
+    ["Education", "Predict Students’ Dropout and Academic Success", "Explore enrolment, course, and outcome patterns.", 697],
+    ["Banking", "Bank Marketing", "Compare campaign outcomes by contact channel and customer group.", 222],
+    ["Finance", "Statlog (German Credit Data)", "Inspect credit attributes and risk class distributions.", 144],
+    ["Finance", "Credit Approval", "Review applicant attributes and approval outcomes.", 27],
+    ["Retail", "Online Retail", "Aggregate invoices by month, country, or product description.", 352],
+    ["Retail", "Online Shoppers Purchasing Intention", "Compare session measures for purchase and non-purchase visits.", 468],
+    ["Transport", "Bike Sharing", "Chart rental counts by hour, season, and weather.", 275],
+    ["Environment", "Air Quality", "Explore sensor readings and pollutant reference measurements over time.", 360],
+    ["Environment", "Individual Household Electric Power Consumption", "Plot household energy measures across time.", 235],
+    ["Environment", "Covertype", "Compare terrain characteristics across forest cover classes.", 31],
+    ["Health", "Heart Disease", "Review clinical measurements and diagnosis categories.", 45],
+    ["Health", "Breast Cancer Wisconsin (Diagnostic)", "Compare cell measurements across diagnosis groups.", 17],
+    ["Agriculture", "Dry Bean", "Compare physical measurements by bean variety.", 602],
+    ["Agriculture", "Abalone", "Explore shell measurements and age rings.", 1],
+    ["Agriculture", "Seeds", "Compare geometric measurements across wheat varieties.", 236],
+    ["Science", "Iris", "Compare sepal and petal measurements by species.", 53],
+    ["Science", "Wine Quality", "Inspect laboratory measures against quality scores.", 186],
+    ["Science", "Wine", "Compare chemical measurements by wine cultivar.", 109],
+    ["Science", "Rice (Cammeo and Osmancik)", "Compare grain shape measures by rice variety.", 545],
 ];
 
 function Home() {
@@ -268,7 +292,7 @@ function Home() {
         setActiveExample(key);
         setActiveViewIndex(0);
         const reduceMotion = document.documentElement.dataset.adpReduceMotion === "true";
-        document.getElementById("home-preview")?.scrollIntoView({
+        document.getElementById("home-preview")?.scrollIntoView?.({
             behavior: reduceMotion ? "auto" : "smooth",
             block: "center",
         });
@@ -283,8 +307,13 @@ function Home() {
                         <p className="home-eyebrow">A workspace for clear analysis</p>
                         <h1 id="home-heading">Make your data<br/>make sense.</h1>
                         <p className="home-hero-description">Prepare a dataset, explore what it shows, and present findings with enough context for others to understand.</p>
-                        {!isAuthenticated && <div className="home-hero-actions"><Link className="home-button home-button-primary" to="/login">Login</Link><Link className="home-button home-button-secondary" to="/register">Get started</Link></div>}
-                        {!isAuthenticated && <p className="home-credential-note"><strong>New to the platform?</strong> Register to receive your sign-in username and temporary password by email.</p>}
+                        <div className="home-hero-highlights" aria-label="What you can do">
+                            <span><i aria-hidden="true">✓</i> Check data quality</span>
+                            <span><i aria-hidden="true">✓</i> Explore clear charts</span>
+                            <span><i aria-hidden="true">✓</i> Share sourced reports</span>
+                        </div>
+                        <p className="home-credential-note"><strong>New to the platform?</strong> Register to receive your sign-in username and temporary password by email.</p>
+
                     </div>
                     <section className="home-preview" id="home-preview" aria-label="Interactive public data example">
                         <div className="home-preview-topbar"><strong>Data example · {data.title}</strong><span>{data.sourceLabel}</span></div>
@@ -308,6 +337,12 @@ function Home() {
                 <section className="home-topics" id="home-topics" aria-labelledby="home-topics-heading">
                     <div className="home-section-heading"><div><p className="home-section-kicker">PUBLIC EXAMPLES</p><h2 id="home-topics-heading">Data topics and examples</h2></div><p>Choose a subject to see its example, chart, summary values, source, and data table.</p></div>
                     <div className="home-topic-grid">{topicCards.map((card) => <article key={card.key} className={`home-topic-card${activeExample === card.key ? " is-selected" : ""}`} role="button" tabIndex="0" aria-pressed={activeExample === card.key} onClick={() => selectExample(card.key)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectExample(card.key); } }}><span className="home-topic-category">{card.category}</span><h3>{card.title}</h3><p><strong>Measures:</strong> {card.measures}</p><p className="home-topic-example"><strong>Example:</strong> {card.example}</p><a href={card.link} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()}>{card.linkText}</a></article>)}</div>
+                </section>
+
+                <section className="home-open-datasets" id="open-datasets" aria-labelledby="open-datasets-heading">
+                    <div className="home-section-heading"><div><p className="home-section-kicker">OPEN DATA SOURCES</p><h2 id="open-datasets-heading">20 datasets to practise with</h2></div><p>Browse official UCI Machine Learning Repository pages. Choose a file there, then upload it to explore the measures and charts in ADP.</p></div>
+                    <p className="home-open-datasets-note">External datasets are not loaded into this account. Check each source page for its licence, file format, and size before use; ADP uploads are limited to 1 GB.</p>
+                    <div className="home-open-datasets-wrap"><table className="home-open-datasets-table"><thead><tr><th scope="col">Area</th><th scope="col">Dataset</th><th scope="col">Example analysis</th><th scope="col">Source</th></tr></thead><tbody>{openDatasetExamples.map(([area, name, use, id]) => <tr key={id}><td>{area}</td><th scope="row">{name}</th><td>{use}</td><td><a href={`https://archive.ics.uci.edu/dataset/${id}/${encodeURIComponent(name.toLowerCase().replace(/[’()]/g, "").replace(/[^a-z0-9]+/g, "+").replace(/\++/g, "+").replace(/^\+|\+$/g, ""))}`} target="_blank" rel="noreferrer">UCI page ↗</a></td></tr>)}</tbody></table></div>
                 </section>
 
                 <section className="home-workflow" id="workflow" aria-labelledby="workflow-heading">

@@ -1,15 +1,22 @@
-"""Background analysis job response."""
+"""Processing job API response shape."""
 
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
-class AnalysisJobResponse(BaseModel):
+class JobResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     dataset_id: int
-    status: Literal["queued", "running", "completed", "failed"]
-    error_message: str | None = None
+    type: str
+    status: Literal["queued", "running", "done", "failed"]
+    progress: int
+    error: str | None
+    analysis_id: int | None
     created_at: datetime
-    completed_at: datetime | None = None
+    started_at: datetime | None
+    updated_at: datetime
+    finished_at: datetime | None

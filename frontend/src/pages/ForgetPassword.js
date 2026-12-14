@@ -111,7 +111,7 @@ function ForgetPassword() {
                                 </label>
                                 <Captcha code={captchaCode} onCodeChange={setCaptchaCode} onTokenChange={setCaptchaToken} />
                                 {error && <p className="login-error" role="alert">{error}</p>}
-                                <button className="login-submit" type="submit" disabled={isSubmitting}>
+                                <button className="login-submit" type="submit" disabled={isSubmitting || !captchaToken}>
                                     {isSubmitting ? "Sending…" : "Send reset code"}
                                 </button>
                             </form>

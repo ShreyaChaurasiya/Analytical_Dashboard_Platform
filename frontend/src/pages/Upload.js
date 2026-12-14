@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { apiRequest } from "../api/client";
 
-const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024;
+const MAX_FILE_SIZE = 1 * 1024 * 1024 * 1024;
 const SUPPORTED_EXTENSIONS = [
     "csv", "tsv", "txt", "xlsx", "xls", "ods", "json", "jsonl", "xml",
     "parquet", "feather", "orc", "avro", "sas7bdat", "xpt", "sav", "dta",
@@ -44,7 +44,7 @@ function Upload() {
             const reason = !SUPPORTED_EXTENSIONS.includes(getExtension(selectedFile))
                 ? "unsupported format"
                 : selectedFile.size > MAX_FILE_SIZE
-                    ? "over 2 GB"
+                    ? "over 1 GB"
                     : selectedFile.size === 0
                         ? "empty"
                         : "";
@@ -68,7 +68,7 @@ function Upload() {
             ? `Skipped ${skippedFiles.length} file${skippedFiles.length === 1 ? "" : "s"}: ${skippedSummary}${additionalCount > 0 ? ` and ${additionalCount} more` : ""}.`
             : "");
         if (!addedFiles.length && !files.length) {
-            setError("No supported, non-empty files up to 2 GB were selected.");
+            setError("No supported, non-empty files up to 1 GB were selected.");
         }
     };
 
@@ -160,7 +160,7 @@ function Upload() {
             <form className="upload-panel" onSubmit={saveDataset}>
                 <label className="upload-file-field" htmlFor="dataset-files">
                     <strong>Select multiple data files</strong>
-                    <span>Choose one or more files. Supported formats: CSV, Excel, JSON, Parquet, SAS and more · up to 2 GB per file</span>
+                    <span>Choose one or more files. Supported formats: CSV, Excel, JSON, Parquet, SAS and more · up to 1 GB per file</span>
                     <input
                         id="dataset-files"
                         type="file"

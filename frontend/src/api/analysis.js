@@ -1,20 +1,40 @@
 import { apiRequest } from "./client";
 
-export async function analyzeDatasetInBackground(datasetId, token) {
+const delay = (milliseconds) => new Promise((resolve) => window.setTimeout(resolve, milliseconds));
+
+export async function runAnalysisJob(datasetId, token, onProgress = () => {}) {
     let job = await apiRequest(
-        `/api/analysis/datasets/${encodeURIComponent(datasetId)}/analysis/jobs`,
+        "/api/analysis/datasets/" + encodeURIComponent(datasetId) + "/analysis",
         { method: "POST", token },
     );
+
+    // Accept a completed synchronous response while older servers are restarting.
+    if (job?.results) return job;
+    if (!job?.id || !job?.status) throw new Error("The analysis job could not be started.");
+
+    onProgress(job);
     while (job.status === "queued" || job.status === "running") {
-        await new Promise((resolve) => window.setTimeout(resolve, 1000));
-        job = await apiRequest(`/api/jobs/${encodeURIComponent(job.id)}`, { token });
+        await delay(1000);
+        job = await apiRequest("/api/jobs/" + encodeURIComponent(job.id), { token });
+        onProgress(job);
     }
-    if (job.status !== "completed") {
-        throw new Error(job.error_message || "The dataset could not be analyzed.");
+    if (job.status === "failed") {
+        throw new Error(job.error || "Analysis failed. Check the file and try again.");
     }
-    const [analysis, issues] = await Promise.all([
-        apiRequest(`/api/analysis/datasets/${encodeURIComponent(datasetId)}/analysis`, { token }),
-        apiRequest(`/api/quality/datasets/${encodeURIComponent(datasetId)}/issues`, { token }),
-    ]);
+    if (job.status !== "done") {
+        throw new Error("The analysis job returned an unknown status.");
+    }
+    return apiRequest(
+        "/api/analysis/datasets/" + encodeURIComponent(datasetId) + "/analysis?job_id=" + encodeURIComponent(job.id),
+        { token },
+    );
+}
+
+export async function analyzeDatasetInBackground(datasetId, token, onProgress) {
+    const analysis = await runAnalysisJob(datasetId, token, onProgress);
+    const issues = await apiRequest(
+        "/api/quality/datasets/" + encodeURIComponent(datasetId) + "/issues",
+        { token },
+    );
     return { analysis, issues };
 }

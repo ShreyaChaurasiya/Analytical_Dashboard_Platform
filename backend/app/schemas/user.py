@@ -31,7 +31,7 @@ class RegistrationCreate(BaseModel):
     identity_type: str | None = Field(default=None, alias="identityType", max_length=40)
     identity_number: str | None = Field(default=None, alias="identityNumber", max_length=80)
     captcha_token: str = Field(min_length=20, max_length=2000)
-    captcha_code: str = Field(min_length=1, max_length=10)
+    captcha_code: str = Field(min_length=6, max_length=6, pattern=r"^[A-HJ-NP-Z2-9]{6}$")
 
     @field_validator("full_name", "phone", mode="before")
     @classmethod
@@ -69,7 +69,7 @@ class LoginRequest(BaseModel):
     username: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=8, max_length=128)
     captcha_token: str = Field(min_length=20, max_length=2000)
-    captcha_code: str = Field(min_length=1, max_length=10)
+    captcha_code: str = Field(min_length=6, max_length=6, pattern=r"^[A-HJ-NP-Z2-9]{6}$")
 
     @field_validator("username", mode="before")
     @classmethod
@@ -147,7 +147,7 @@ class PasswordResetRequest(BaseModel):
 
     email: EmailStr
     captcha_token: str = Field(min_length=20, max_length=2000)
-    captcha_code: str = Field(min_length=1, max_length=10)
+    captcha_code: str = Field(min_length=6, max_length=6, pattern=r"^[A-HJ-NP-Z2-9]{6}$")
 
 
 class CaptchaResponse(BaseModel):

@@ -95,7 +95,7 @@ function Login() {
                     {error && <p className="login-error" role="alert">{error}</p>}
 
                     <Link className="login-forgot" to="/forget-password">Forgot password</Link>
-                    <button className="login-submit" type="submit" disabled={isSubmitting}>
+                    <button className="login-submit" type="submit" disabled={isSubmitting || !captchaToken}>
                         {isSubmitting ? "Signing in…" : "Sign In"}
                     </button>
                 </form>

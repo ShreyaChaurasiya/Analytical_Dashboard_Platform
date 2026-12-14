@@ -30,6 +30,7 @@ class Settings:
         "postgresql+psycopg://postgres:postgres@localhost:5432/analytical_dashboard",
     )
     frontend_origin: str = os.getenv("FRONTEND_ORIGIN", "http://localhost:3000")
+    redis_url: str = os.getenv("REDIS_URL", "redis://localhost:6381/0")
     smtp_host: str = os.getenv("SMTP_HOST", "")
     smtp_port: int = int(os.getenv("SMTP_PORT", "587"))
     smtp_username: str = os.getenv("SMTP_USERNAME", "").strip()

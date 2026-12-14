@@ -240,6 +240,66 @@ test("renders field-specific cards for a categorical-only dataset", async () => 
     expect(screen.getByRole("img", { name: "Donut chart showing category shares for Region" })).toBeInTheDocument();
 });
 
+test("shows a bounded exact-value chart when an older analysis has no histogram bins", async () => {
+    const dataset = {
+        id: 18,
+        name: "Legacy metrics",
+        original_filename: "legacy.csv",
+        file_type: "csv",
+        file_size: 32,
+        status: "uploaded",
+        created_at: "2026-11-05T00:00:00Z",
+        row_count: 2,
+        column_count: 1,
+        missing_cells: 0,
+        version_number: 1,
+        headers: ["release_year"],
+        preview_rows: [["2021"]],
+    };
+    const analysis = {
+        id: 19,
+        dataset_id: 18,
+        created_at: "2026-11-05T00:01:00Z",
+        quality_issue_count: 0,
+        results: {
+            row_count: 2,
+            column_count: 1,
+            missing_cells: 0,
+            duplicate_rows: 0,
+            columns: [{
+                name: "release_year",
+                inferred_type: "numeric",
+                missing_count: 0,
+                unique_count: 2,
+                statistics: { mean: 2021.5, median: 2021.5, minimum: 2021, maximum: 2022 },
+                histogram: null,
+                top_values: [{ value: "2021", count: 1 }, { value: "2022", count: 1 }],
+            }],
+            correlations: {},
+        },
+    };
+    apiRequest.mockImplementation(async (path) => {
+        if (path === "/api/datasets") return [dataset];
+        if (path === "/api/reports" || path === "/api/dashboard/exports") return [];
+        if (path === "/api/settings") return { dashboard_default_dataset_id: 18, dashboard_analysis_view: "overview" };
+        if (path.endsWith("/layout")) return { title: "Legacy metrics", visible_widgets: ["numeric-profile"], numeric_column: "release_year" };
+        if (path.endsWith("/dashboard")) return dataset;
+        if (path.endsWith("/analysis")) return analysis;
+        if (path.endsWith("/issues")) return [];
+        throw new Error(`Unexpected request: ${path}`);
+    });
+
+    render(
+        <MemoryRouter initialEntries={["/dashboard"]}>
+            <Dashboard />
+        </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("img", { name: "Most common values in release_year" })).toBeInTheDocument();
+    expect(screen.getByText(/saved analysis has no numeric bins/i)).toBeInTheDocument();
+});
+});
+
 test("keeps dashboard controls available and applies filters and custom charts", async () => {
     const dataset = {
         id: 21,

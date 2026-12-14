@@ -28,6 +28,7 @@ class AnalysisResults(BaseModel):
     date_column: str | None = None
     measure_column: str | None = None
     trend: list[dict[str, Any]] = Field(default_factory=list)
+    trend_aggregation: str | None = None
     stacked_chart: dict[str, Any] | None = None
     chart_recommendations: list[dict[str, Any]] = Field(default_factory=list)
     filters: list[dict[str, Any]] = Field(default_factory=list)
@@ -40,6 +41,9 @@ class AnalysisResults(BaseModel):
     feature_distribution_charts: list[dict[str, Any]] = Field(default_factory=list)
     analytical_warnings: list[str] = Field(default_factory=list)
     supporting_metrics: dict[str, Any] = Field(default_factory=dict)
+    axis_charts: dict[str, Any] = Field(default_factory=dict)
+    analysis_scope: dict[str, Any] | None = None
+    preparation_summary: dict[str, Any] = Field(default_factory=dict)
 
 
 class AnalysisResponse(BaseModel):

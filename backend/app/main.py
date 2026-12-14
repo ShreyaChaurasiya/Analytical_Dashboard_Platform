@@ -19,7 +19,7 @@ from app.models.dataset_version import DatasetVersion  # noqa: F401 - registers 
 from app.models.dashboard_export import DashboardExport  # noqa: F401 - registers the table model
 from app.models.email_change_challenge import EmailChangeChallenge  # noqa: F401 - registers the table model
 from app.models.login_challenge import LoginChallenge # noqa: F401 - registers the table model
-from app.models.job import AnalysisJob  # noqa: F401 - registers the table model
+from app.models.job import Job  # noqa: F401 - registers the table model
 from app.models.password_reset_challenge import PasswordResetChallenge # noqa: F401 - registers the table model
 from app.models.quality_issue import QualityIssue  # noqa: F401 - registers the table model
 from app.models.report import Report  # noqa: F401 - registers the table model
@@ -85,7 +85,13 @@ def create_database_tables() -> None:
                 "ADD COLUMN IF NOT EXISTS preferences JSON NOT NULL DEFAULT '{}'"
             )
         )
-
+        connection.execute(
+            text(
+                "ALTER TABLE jobs "
+                "ADD COLUMN IF NOT EXISTS analysis_id INTEGER "
+                "REFERENCES analyses(id) ON DELETE SET NULL"
+            )
+        )
 @app.get("/api/Check_Status")
 def Health():
     return {"status": "ok"}

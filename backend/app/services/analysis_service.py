@@ -12,7 +12,8 @@ def _missing_mask(series: pd.Series) -> pd.Series:
 
 def _numeric_values(series: pd.Series) -> pd.Series:
     values = series.loc[~_missing_mask(series)]
-    return pd.to_numeric(values, errors="coerce")
+    numeric = pd.to_numeric(values, errors="coerce")
+    return numeric.where(np.isfinite(numeric)).dropna()
 
 
 def clean_dataframe(data: pd.DataFrame) -> pd.DataFrame:
@@ -355,7 +356,7 @@ def _column_type(series: pd.Series) -> tuple[str, pd.Series | None]:
 
     numeric = pd.to_numeric(values, errors="coerce")
     if numeric.notna().all():
-        return "numeric", numeric
+        return "numeric", numeric.where(np.isfinite(numeric)).dropna()
 
     dates = pd.to_datetime(values, errors="coerce", format="mixed", utc=True)
     if dates.notna().all():
@@ -364,7 +365,9 @@ def _column_type(series: pd.Series) -> tuple[str, pd.Series | None]:
     return "categorical", None
 
 
-def analyze_dataframe(data: pd.DataFrame) -> dict:
+def analyze_dataframe(
+    data: pd.DataFrame, *, type_overrides: dict[str, str] | None = None
+) -> dict:
     columns = []
     numeric_data: dict[str, pd.Series] = {}
     datetime_data: dict[str, pd.Series] = {}
@@ -377,6 +380,9 @@ def analyze_dataframe(data: pd.DataFrame) -> dict:
         missing_cells += missing_count
         non_missing = series.loc[~missing_mask]
         inferred_type, numeric = _column_type(series)
+        if type_overrides and str(column) in type_overrides:
+            inferred_type = type_overrides[str(column)]
+            numeric = None
         classification = _semantic_classification(column, non_missing, inferred_type)
 
         if inferred_type == "datetime":
@@ -386,7 +392,7 @@ def analyze_dataframe(data: pd.DataFrame) -> dict:
 
         statistics = None
         histogram = None
-        if numeric is not None:
+        if numeric is not None and not numeric.empty:
             numeric_data[str(column)] = numeric
             bin_count = min(10, max(1, int(np.ceil(np.sqrt(len(numeric))))))
             counts, edges = np.histogram(numeric.to_numpy(dtype=float), bins=bin_count)
@@ -468,7 +474,17 @@ def analyze_dataframe(data: pd.DataFrame) -> dict:
         )
 
     trend = []
+    trend_aggregation = "sum"
     if date_column and measure_column:
+        measure_metadata = next(
+            (column for column in columns if column["name"] == measure_column), {}
+        )
+        measure_classification = measure_metadata.get("classification")
+        if measure_classification in {"percentage", "duration"} or any(
+            term in measure_column.casefold()
+            for term in ("average", "mean", "score", "rating", "temperature", "temp", "age", "latency")
+        ):
+            trend_aggregation = "mean"
         trend_frame = pd.DataFrame(
             {
                 "date": datetime_data[date_column],
@@ -481,13 +497,13 @@ def analyze_dataframe(data: pd.DataFrame) -> dict:
             grouped = (
                 trend_frame.set_index("date")["value"]
                 .resample(frequency)
-                .agg(["sum", "count"])
+                .agg([trend_aggregation, "count"])
                 .tail(12)
             )
             trend = [
                 {
                     "period": index.strftime("%Y-%m-%d"),
-                    "value": round(float(row["sum"]), 4),
+                    "value": round(float(row[trend_aggregation]), 4),
                     "count": int(row["count"]),
                 }
                 for index, row in grouped.iterrows()
@@ -498,7 +514,7 @@ def analyze_dataframe(data: pd.DataFrame) -> dict:
     for name, series in data.items():
         inferred_type = next((item["inferred_type"] for item in columns if item["name"] == str(name)), None)
         unique_count = int(series.dropna().nunique())
-        if inferred_type in {"categorical", "boolean"} and 2 <= unique_count <= min(12, max(2, len(data) // 2)):
+        if inferred_type in {"categorical", "boolean"} and 2 <= unique_count <= min(100, max(2, len(data) // 2)):
             lowered_name = str(name).casefold()
             if not any(term in lowered_name for term in ("id", "uuid", "guid", "hash", "key", "identifier", "code")):
                 categorical_candidates.append(str(name))
@@ -509,7 +525,7 @@ def analyze_dataframe(data: pd.DataFrame) -> dict:
         stack_frame = pd.DataFrame({
             "category": data[category_column].astype("string"),
             "series": data[series_column].astype("string"),
-            "value": pd.to_numeric(data[measure_column], errors="coerce"),
+            "value": pd.to_numeric(data[measure_column], errors="coerce").replace([np.inf, -np.inf], np.nan),
         }).dropna()
         if not stack_frame.empty:
             grouped = stack_frame.groupby(["category", "series"], sort=False)["value"].sum().reset_index()
@@ -591,6 +607,68 @@ def analyze_dataframe(data: pd.DataFrame) -> dict:
     )
     recommendations = _recommend_charts(columns, date_column, measure_column, correlations)
     insights = _build_insights(data, columns, measure_column, date_column, int(data.duplicated().sum()), missing_cells)
+
+    # Pre-aggregate category/measure pairs in the backend so the dashboard can
+    # change its X and Y fields without calculating statistics in the browser.
+    # Aggregate all selected numeric columns together to avoid rescanning the
+    # full dataset once for every X/Y pair. Keep the output bounded.
+    axis_charts = {}
+    axis_measure_columns = visual_numeric_columns[:8]
+    if measure_column in axis_measure_columns:
+        axis_measure_columns = [measure_column] + [
+            name for name in axis_measure_columns if name != measure_column
+        ]
+    for category_column in categorical_candidates[:6]:
+        category_values = data[category_column].astype("string").fillna("(Missing)")
+        category_counts = category_values.value_counts()
+        has_other_categories = len(category_counts) > 12
+        categories = [str(value) for value in category_counts.head(11 if has_other_categories else 12).index]
+        category_set = set(categories)
+        chart_categories = category_values.where(
+            category_values.isin(category_set), "Other categories"
+        ) if has_other_categories else category_values
+        measures = {}
+        grouped_data = pd.DataFrame({"category": chart_categories})
+        for measure_name in axis_measure_columns:
+            grouped_data[measure_name] = pd.to_numeric(
+                data[measure_name], errors="coerce"
+            ).replace([np.inf, -np.inf], np.nan)
+        grouped_data = grouped_data.dropna(subset=axis_measure_columns, how="all")
+        grouped = grouped_data.groupby("category", sort=False)[axis_measure_columns].agg(
+            ["sum", "mean", "count", "min", "max"]
+        ) if axis_measure_columns and not grouped_data.empty else None
+        if grouped is not None and not grouped.empty:
+            for measure_name in axis_measure_columns:
+                measure = grouped[measure_name].dropna(subset=["count"])
+                if measure.empty:
+                    continue
+                measures[measure_name] = {
+                    "sum": [
+                        {"category": str(category), "value": round(float(row["sum"]), 4), "records": int(row["count"])}
+                        for category, row in measure.sort_values("sum", ascending=False).iterrows()
+                    ],
+                    "average": [
+                        {"category": str(category), "value": round(float(row["mean"]), 4), "records": int(row["count"])}
+                        for category, row in measure.sort_values("mean", ascending=False).iterrows()
+                    ],
+                    "count": [
+                        {"category": str(category), "value": int(row["count"]), "records": int(row["count"])}
+                        for category, row in measure.sort_values("count", ascending=False).iterrows()
+                    ],
+                    "min": [
+                        {"category": str(category), "value": float(row["min"]), "records": int(row["count"])}
+                        for category, row in measure.sort_values("min", ascending=False).iterrows()
+                    ],
+                    "max": [
+                        {"category": str(category), "value": float(row["max"]), "records": int(row["count"])}
+                        for category, row in measure.sort_values("max", ascending=False).iterrows()
+                    ],
+                }
+        if measures:
+            axis_charts[category_column] = {
+                "measures": measures,
+            }
+
     return {
         "row_count": len(data),
         "column_count": len(data.columns),
@@ -601,6 +679,7 @@ def analyze_dataframe(data: pd.DataFrame) -> dict:
         "date_column": date_column,
         "measure_column": measure_column,
         "trend": trend,
+        "trend_aggregation": trend_aggregation if trend else None,
         "stacked_chart": stacked_chart,
         "chart_recommendations": recommendations,
         "filters": filters,
@@ -613,4 +692,6 @@ def analyze_dataframe(data: pd.DataFrame) -> dict:
         "feature_distribution_charts": feature_distribution_charts,
         "analytical_warnings": analytical_warnings,
         "supporting_metrics": supporting_metrics,
+
+        "axis_charts": axis_charts,
     }

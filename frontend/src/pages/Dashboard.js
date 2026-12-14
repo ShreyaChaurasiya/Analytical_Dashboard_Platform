@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { analyzeDatasetInBackground } from "../api/analysis";
 import { API_BASE_URL, apiRequest } from "../api/client";
+import { runAnalysisJob } from "../api/analysis";
 
 const DASHBOARD_WIDGETS = [
+    { id: "custom-chart", label: "Custom X/Y chart" },
     { id: "value-distribution", label: "Category breakdown" },
-    { id: "numeric-profile", label: "Numeric profile" },
+    { id: "numeric-profile", label: "Numeric distribution" },
     { id: "missing-values", label: "Missing values" },
     { id: "column-overview", label: "Column overview" },
     { id: "insights", label: "Dataset insights" },
@@ -15,13 +17,17 @@ const DASHBOARD_WIDGETS = [
 function defaultLayout(title = "Dataset dashboard") {
     return {
         title,
-        visible_widgets: DASHBOARD_WIDGETS.map((widget) => widget.id),
+        visible_widgets: ["custom-chart", "value-distribution", "numeric-profile"],
         category_column: null,
         numeric_column: null,
+        x_axis_column: null,
+        y_axis_column: null,
         series_column: null,
         distribution_chart: "bar",
+        axis_chart_type: "bar",
         stacked_chart: "none",
         aggregation: "sum",
+        axis_aggregation: "sum",
     };
 }
 
@@ -121,22 +127,41 @@ function DistributionChart({ column, chartType }) {
                 <svg className={`dataset-pie-chart${chartType === "donut" ? " dataset-donut-chart" : ""}`} viewBox="0 0 160 160" role="img" aria-label={`${chartType === "pie" ? "Pie chart" : "Donut chart"} showing category shares for ${column.name}`}>
                     {values.map((item, index) => {
                         const length = item.count / total * circumference;
-                        const circle = (
-                            <circle
+                        const color = CHART_COLORS[index % CHART_COLORS.length];
+                        let slice;
+                        if (chartType === "donut") {
+                            slice = <circle
                                 key={item.value}
                                 cx="80"
                                 cy="80"
                                 r={radius}
                                 fill="none"
-                                stroke={CHART_COLORS[index % CHART_COLORS.length]}
-                                strokeWidth={chartType === "donut" ? 27 : 124}
+                                stroke={color}
+                                strokeWidth="27"
                                 strokeDasharray={`${length} ${circumference - length}`}
                                 strokeDashoffset={-offset}
                                 transform="rotate(-90 80 80)"
-                            />
-                        );
+                            />;
+                        } else if (item.count >= total) {
+                            slice = <circle key={item.value} cx="80" cy="80" r={radius} fill={color} />;
+                        } else if (item.count > 0) {
+                            const startAngle = (offset / total) * Math.PI * 2 - Math.PI / 2;
+                            const endAngle = ((offset + item.count) / total) * Math.PI * 2 - Math.PI / 2;
+                            const startX = 80 + radius * Math.cos(startAngle);
+                            const startY = 80 + radius * Math.sin(startAngle);
+                            const endX = 80 + radius * Math.cos(endAngle);
+                            const endY = 80 + radius * Math.sin(endAngle);
+                            const largeArc = item.count / total > 0.5 ? 1 : 0;
+                            slice = <path
+                                key={item.value}
+                                d={`M 80 80 L ${startX} ${startY} A ${radius} ${radius} 0 ${largeArc} 1 ${endX} ${endY} Z`}
+                                fill={color}
+                                stroke="white"
+                                strokeWidth="1"
+                            />;
+                        }
                         offset += length;
-                        return circle;
+                        return slice || null;
                     })}
                     {chartType === "donut" && <text key="donut-total" x="80" y="77" textAnchor="middle" className="dataset-donut-total">{formatValue(total)}</text>}
                     {chartType === "donut" && <text key="donut-caption" x="80" y="94" textAnchor="middle" className="dataset-donut-caption">records</text>}
@@ -174,7 +199,27 @@ function DistributionChart({ column, chartType }) {
 function HistogramChart({ column }) {
     const bins = column?.histogram || [];
     const maximum = Math.max(1, ...bins.map((bin) => bin.count));
-    return bins.length ? (
+    if (!bins.length) {
+        const values = (column?.top_values || []).filter((item) => Number(item.count) > 0);
+        const valueMaximum = Math.max(1, ...values.map((item) => item.count));
+        return values.length ? (
+            <div className="dataset-histogram-fallback" role="img" aria-label={`Most common values in ${column.name}`}>
+                <div className="dataset-chart-bars">
+                    {values.slice(0, 6).map((item) => (
+                        <div className="dataset-chart-row" key={item.value}>
+                            <span className="dataset-chart-label" title={item.value}>{item.value || "(blank)"}</span>
+                            <span className="dataset-chart-track">
+                                <span className="dataset-chart-bar" style={{ width: `${(item.count / valueMaximum) * 100}%` }} />
+                            </span>
+                            <strong>{formatValue(item.count)}</strong>
+                        </div>
+                    ))}
+                </div>
+                <p className="dataset-chart-caption">This saved analysis has no numeric bins. These bars show common exact values; regenerate the dashboard for a range histogram.</p>
+            </div>
+        ) : <p className="dataset-chart-empty">No numeric distribution is available for this column. Regenerate the dashboard to rebuild its chart data.</p>;
+    }
+    return (
         <div className="dataset-histogram" role="img" aria-label={`Histogram showing the frequency distribution of ${column.name}`}>
             <div className="dataset-histogram-bars">
                 {bins.map((bin, index) => (
@@ -190,7 +235,7 @@ function HistogramChart({ column }) {
             <div className="dataset-histogram-axis"><span>{formatValue(bins[0].start)}</span><span>{formatValue(bins[bins.length - 1].end)}</span></div>
             <p className="dataset-chart-caption">Each bar counts records in a numeric range. Taller bars show ranges that occur more often.</p>
         </div>
-    ) : <p className="dataset-chart-empty">No numeric distribution is available for this column.</p>;
+    );
 }
 
 function DataQualitySummary({ results, issues }) {
@@ -249,38 +294,78 @@ function OutcomeRateGauge({ rate, label }) {
     );
 }
 
-function NumericProfileChart({ column }) {
-    const statistics = column?.statistics || {};
-    const values = [
-        ["Minimum", statistics.minimum],
-        ["Mean", statistics.mean],
-        ["Median", statistics.median],
-        ["Maximum", statistics.maximum],
-    ].filter(([, value]) => Number.isFinite(value));
-    const minimum = Math.min(0, ...values.map(([, value]) => value));
-    const maximum = Math.max(0, ...values.map(([, value]) => value));
-    const range = maximum - minimum || 1;
-    const zeroPosition = (0 - minimum) / range * 100;
+function AxisChart({ records, xAxis, yAxis, chartType }) {
+    const values = (records || []).filter((item) => Number.isFinite(Number(item.value)));
+    if (!values.length) {
+        return <p className="dataset-chart-empty">Choose compatible X and Y fields to build this chart.</p>;
+    }
 
-    return values.length ? (
-        <div className="dataset-chart-bars dataset-numeric-chart" role="img" aria-label={`Numeric summary statistics for ${column.name}`}>
-            {values.map(([label, value]) => {
-                const valuePosition = (value - minimum) / range * 100;
-                const left = Math.min(zeroPosition, valuePosition);
-                const width = Math.max(Math.abs(valuePosition - zeroPosition), 1);
-                return (
-                    <div className="dataset-chart-row" key={label}>
-                        <span className="dataset-chart-label">{label}</span>
-                        <span className="dataset-chart-track" style={{ background: `linear-gradient(90deg, #f8eeee 0 ${zeroPosition}%, #edf7f1 ${zeroPosition}% 100%)` }}>
-                            <span className="dataset-chart-zero" style={{ left: `${zeroPosition}%` }} />
-                            <span className="dataset-chart-bar" style={{ left: `${left}%`, width: `${width}%` }} />
-                        </span>
-                        <strong>{formatValue(value)}</strong>
-                    </div>
-                );
-            })}
+    const width = 760;
+    const height = 330;
+    const left = 70;
+    const right = 744;
+    const top = 22;
+    const bottom = 246;
+    const numericValues = values.map((item) => Number(item.value));
+    const minimum = Math.min(0, ...numericValues);
+    const maximum = Math.max(0, ...numericValues);
+    const span = maximum - minimum || 1;
+    const yPosition = (value) => bottom - ((value - minimum) / span) * (bottom - top);
+    const zero = yPosition(0);
+    const slotWidth = (right - left) / values.length;
+    const barWidth = Math.min(44, slotWidth * 0.62);
+    const ticks = Array.from({ length: 5 }, (_, index) => minimum + (span * index) / 4);
+
+    return (
+        <div className="dashboard-axis-chart-wrap">
+            <svg className="dashboard-axis-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${chartType} chart of ${formatColumnName(yAxis)} by ${formatColumnName(xAxis)}`}>
+                {ticks.map((tick) => <g key={tick}>
+                    <line x1={left} x2={right} y1={yPosition(tick)} y2={yPosition(tick)} className="dashboard-axis-gridline" />
+                    <text x={left - 9} y={yPosition(tick) + 4} textAnchor="end" className="dashboard-axis-tick">{formatValue(tick)}</text>
+                </g>)}
+                <line x1={left} x2={right} y1={zero} y2={zero} className="dashboard-axis-zero" />
+                {chartType === "bar" && values.map((item, index) => {
+                    const x = left + slotWidth * index + (slotWidth - barWidth) / 2;
+                    const valueY = yPosition(Number(item.value));
+                    const barY = Math.min(zero, valueY);
+                    const barHeight = Math.max(2, Math.abs(zero - valueY));
+                    const label = String(item.category);
+                    const axisLabel = label.length > 9 ? `${label.slice(0, 8)}…` : label;
+                    return <g key={label}>
+                        <rect x={x} y={barY} width={barWidth} height={barHeight} rx="3" className="dashboard-axis-bar">
+                            <title>{label}: {formatValue(item.value)} · {formatValue(item.records)} records</title>
+                        </rect>
+                        <text x={x + barWidth / 2} y={bottom + 18} textAnchor="middle" className="dashboard-axis-tick">{axisLabel}</text>
+                    </g>;
+                })}
+                {chartType === "line" && <>
+                    <polyline
+                        points={values.map((item, index) => `${left + slotWidth * index + slotWidth / 2},${yPosition(Number(item.value))}`).join(" ")}
+                        fill="none"
+                        stroke="#318b70"
+                        strokeWidth="3"
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                    />
+                    {values.map((item, index) => <circle
+                        key={`${item.category}-point`}
+                        cx={left + slotWidth * index + slotWidth / 2}
+                        cy={yPosition(Number(item.value))}
+                        r="5"
+                        className="dashboard-axis-bar"
+                    ><title>{String(item.category)}: {formatValue(item.value)}</title></circle>)}
+                    {values.map((item, index) => {
+                        const x = left + slotWidth * index + slotWidth / 2;
+                        const label = String(item.category);
+                        const axisLabel = label.length > 9 ? `${label.slice(0, 8)}…` : label;
+                        return <text key={`${label}-label`} x={x} y={bottom + 18} textAnchor="middle" className="dashboard-axis-tick">{axisLabel}</text>;
+                    })}
+                </>}
+                <text x={(left + right) / 2} y={height - 12} textAnchor="middle" className="dashboard-axis-title">{formatColumnName(xAxis)}</text>
+                <text x="16" y={(top + bottom) / 2} textAnchor="middle" className="dashboard-axis-title" transform={`rotate(-90 16 ${(top + bottom) / 2})`}>{formatColumnName(yAxis)}</text>
+            </svg>
         </div>
-    ) : <p className="dataset-chart-empty">No numeric statistics are available for this column.</p>;
+    );
 }
 
 function MeasureSegmentChart({ chart, chartType }) {
@@ -471,7 +556,7 @@ function FolderDashboard({ datasetIds, location }) {
         };
     }, [datasetKey]);
 
-    const generateAllDashboards = async () => {
+    const generateAllDashboards = useCallback(async () => {
         if (isGenerating) return;
         setIsGenerating(true);
         setError("");
@@ -496,7 +581,7 @@ function FolderDashboard({ datasetIds, location }) {
         setQualityIssues((current) => ({ ...current, ...completedIssues }));
         setLoadErrors(failures);
         setIsGenerating(false);
-    };
+    }, [datasets, isGenerating]);
 
     const analyzedDatasets = datasets.filter((item) => analyses[item.id]);
     const totalRows = analyzedDatasets.reduce(
@@ -597,11 +682,7 @@ function FolderDashboard({ datasetIds, location }) {
                                         {categorical ? <DistributionChart column={categorical} chartType={chartType} /> : <p className="dataset-chart-empty">No categorical fields were detected in this file.</p>}
                                     </article>
                                     <article className="dashboard-panel dataset-chart-panel">
-                                        <div className="panel-heading"><div><h3>Numeric profile</h3><p>Range, average, and median</p></div>{numeric && <span className="dataset-chart-selected-column">{numeric.name}</span>}</div>
-                                        {numeric ? <NumericProfileChart column={numeric} /> : <p className="dataset-chart-empty">No numeric fields were detected in this file.</p>}
-                                    </article>
-                                    <article className="dashboard-panel dataset-chart-panel">
-                                        <div className="panel-heading"><div><h3>Value histogram</h3><p>Frequency across numeric ranges</p></div>{numeric && <span className="dataset-chart-selected-column">{numeric.name}</span>}</div>
+                                        <div className="panel-heading"><div><h3>Numeric distribution</h3><p>Frequency across value ranges</p></div>{numeric && <span className="dataset-chart-selected-column">{numeric.name}</span>}</div>
                                         {numeric ? <HistogramChart column={numeric} /> : <p className="dataset-chart-empty">A histogram requires a numeric field.</p>}
                                     </article>
                                     <article className="dashboard-panel dataset-chart-panel">
@@ -714,6 +795,8 @@ function SingleDatasetDashboard() {
     const [isSavingDashboard, setIsSavingDashboard] = useState(false);
     const [layoutMessage, setLayoutMessage] = useState("");
     const [isAnalyzing, setIsAnalyzing] = useState(false);
+    const [analysisProgress, setAnalysisProgress] = useState(0);
+    const [analysisJobStatus, setAnalysisJobStatus] = useState("");
     const [analysisView, setAnalysisView] = useState("overview");
     const [timeRange, setTimeRange] = useState("all");
     const [isLoading, setIsLoading] = useState(true);
@@ -829,13 +912,19 @@ function SingleDatasetDashboard() {
                     apiRequest(
                         `/api/dashboard/datasets/${encodeURIComponent(datasetFilter)}/layout`,
                         { token },
-                    ),
+                    ).catch(() => null),
                 ]);
                 if (!isCurrent) return;
-                const normalizedLayout = normalizeDashboardLayout({ ...defaultLayout(result.name), ...savedLayout });
+                const normalizedLayout = normalizeDashboardLayout({ ...defaultLayout(result.name), ...(savedLayout || {}) });
+                const hasAxisData = Object.keys(latestAnalysis?.results?.axis_charts || {}).length > 0;
+                if (!hasAxisData) {
+                    normalizedLayout.visible_widgets = normalizedLayout.visible_widgets.filter((widget) => widget !== "custom-chart");
+                    if (!normalizedLayout.visible_widgets.length) normalizedLayout.visible_widgets = ["value-distribution", "numeric-profile"];
+                }
                 setDataset(result);
                 setAnalysis(latestAnalysis);
                 setLayoutDraft(normalizedLayout);
+                setLayoutMessage(savedLayout ? "" : "Saved dashboard settings were unavailable; showing the default layout.");
                 if (latestAnalysis) {
                     const issues = await apiRequest(
                         `/api/quality/datasets/${encodeURIComponent(datasetFilter)}/issues`,
@@ -906,6 +995,19 @@ function SingleDatasetDashboard() {
     const numericColumns = analysisColumns.filter(
         (column) => column.inferred_type === "numeric" && column.statistics && isChartFriendlyNumeric(column),
     );
+    const axisCharts = analysis?.results?.axis_charts || {};
+    const axisCategoryColumns = categoricalColumns.filter(
+        (column) => Object.keys(axisCharts[column.name]?.measures || {}).length > 0,
+    );
+    const selectedXAxisColumn = axisCategoryColumns.find(
+        (column) => column.name === layoutDraft?.x_axis_column,
+    ) || axisCategoryColumns[0];
+    const availableYAxisNames = Object.keys(axisCharts[selectedXAxisColumn?.name]?.measures || {});
+    const selectedYAxisColumn = numericColumns.find(
+        (column) => column.name === layoutDraft?.y_axis_column && availableYAxisNames.includes(column.name),
+    ) || numericColumns.find((column) => availableYAxisNames.includes(column.name));
+    const selectedAxisAggregation = layoutDraft?.axis_aggregation || "sum";
+    const axisRecords = axisCharts[selectedXAxisColumn?.name]?.measures?.[selectedYAxisColumn?.name]?.[selectedAxisAggregation] || [];
     const selectedDistributionColumn = categoricalColumns.find(
         (column) => column.name === layoutDraft?.category_column
             && isChartFriendlyCategory(column, categoryRowCount),
@@ -919,9 +1021,7 @@ function SingleDatasetDashboard() {
     const trendDateColumn = analysis?.results?.date_column;
     const chartRecommendations = analysis ? getChartRecommendations(analysis.results) : [];
     const stackedChart = analysis?.results?.stacked_chart;
-    const effectiveStackedChartType = layoutDraft?.stacked_chart && layoutDraft.stacked_chart !== "none"
-        ? layoutDraft.stacked_chart
-        : stackedChart ? "bar" : "none";
+    const effectiveStackedChartType = layoutDraft?.stacked_chart || "none";
     const visibleWidgets = new Set(layoutDraft?.visible_widgets || DASHBOARD_WIDGETS.map((widget) => widget.id));
     const missingColumns = analysisColumns
         .filter((column) => column.missing_count > 0)
@@ -963,9 +1063,6 @@ function SingleDatasetDashboard() {
         : 0;
     const analysisQualityScore = analysisCells
         ? Math.round(((analysisCells - analysis.results.missing_cells) / analysisCells) * 100)
-        : null;
-    const detectedMeasure = analysis?.results?.measure_column
-        ? analysisColumns.find((column) => column.name === analysis.results.measure_column)
         : null;
     const targetSummary = analysis?.results?.target || null;
     const segmentCharts = analysis?.results?.segment_charts || [];
@@ -1065,22 +1162,49 @@ function SingleDatasetDashboard() {
             ...layoutToSave,
             category_column: layoutToSave.category_column || selectedDistributionColumn?.name || null,
             numeric_column: layoutToSave.numeric_column || selectedNumericColumn?.name || null,
+            x_axis_column: layoutToSave.x_axis_column || selectedXAxisColumn?.name || null,
+            y_axis_column: layoutToSave.y_axis_column || selectedYAxisColumn?.name || null,
             series_column: layoutToSave.series_column || stackedChart?.series_column || null,
             stacked_chart: layoutToSave.stacked_chart || effectiveStackedChartType,
         };
         setIsSavingDashboard(true);
         setLayoutMessage("");
         try {
-            const savedLayout = await apiRequest(
-                `/api/dashboard/datasets/${encodeURIComponent(datasetFilter)}/layout`,
-                {
+            const endpoint = `/api/dashboard/datasets/${encodeURIComponent(datasetFilter)}/layout`;
+            const token = window.localStorage.getItem("adp-access-token");
+            let savedLayout;
+            let savedWithLegacyApi = false;
+            try {
+                savedLayout = await apiRequest(endpoint, {
                     method: "PUT",
-                    token: window.localStorage.getItem("adp-access-token"),
+                    token,
                     body: JSON.stringify(persistedLayout),
-                },
-            );
-            setLayoutDraft(savedLayout);
-            setLayoutMessage("Your dashboard changes have been saved.");
+                });
+            } catch (saveError) {
+                if (!/extra inputs are not permitted|input should be/i.test(saveError.message || "")) throw saveError;
+                // Keep the page usable with an API process that predates custom axes.
+                // Persist the shared fields; retain the axis selection in this session.
+                const legacyLayout = {
+                    title: persistedLayout.title,
+                    visible_widgets: persistedLayout.visible_widgets.filter((widget) => widget !== "custom-chart"),
+                    category_column: persistedLayout.category_column,
+                    numeric_column: persistedLayout.numeric_column,
+                    distribution_chart: persistedLayout.distribution_chart,
+                };
+                if (!legacyLayout.visible_widgets.length) legacyLayout.visible_widgets = ["value-distribution"];
+                savedLayout = await apiRequest(endpoint, {
+                    method: "PUT",
+                    token,
+                    body: JSON.stringify(legacyLayout),
+                });
+                savedWithLegacyApi = true;
+            }
+            setDashboardLayout(savedLayout);
+            setLayoutDraft({ ...persistedLayout, ...savedLayout });
+            setIsEditingDashboard(false);
+            setLayoutMessage(savedWithLegacyApi
+                ? "Dashboard settings saved. X/Y chart choices remain active for this session; restart the API to save them permanently."
+                : "Your dashboard changes have been saved.");
         } catch (saveError) {
             setLayoutMessage(saveError.message || "The dashboard changes could not be saved.");
         } finally {
@@ -1135,22 +1259,36 @@ function SingleDatasetDashboard() {
         }
     };
 
-    const runAnalysis = async () => {
-        if (datasetFilter === "all") return;
+    const runAnalysis = useCallback(async () => {
+        if (datasetFilter === "all") {
+            setAnalysisMessage("Select a dataset from the Dataset filter before running analysis.");
+            return;
+        }
 
         setIsAnalyzing(true);
+        setAnalysisProgress(0);
+        setAnalysisJobStatus("queued");
         setError("");
         try {
             const token = window.localStorage.getItem("adp-access-token");
-            const result = await analyzeDatasetInBackground(datasetFilter, token);
-            setAnalysis(result.analysis);
-            setQualityIssues(result.issues);
+            const result = await runAnalysisJob(datasetFilter, token, (job) => {
+                setAnalysisProgress(job.progress || 0);
+                setAnalysisJobStatus(job.status || "running");
+            });
+            const issues = await apiRequest(
+                `/api/quality/datasets/${encodeURIComponent(datasetFilter)}/issues`,
+                { token },
+            );
+            setAnalysis(result);
+            setQualityIssues(issues);
+            setAnalysisProgress(100);
+            setAnalysisJobStatus("done");
         } catch (analysisError) {
             setError(analysisError.message || "The dataset could not be analyzed.");
         } finally {
             setIsAnalyzing(false);
         }
-    };
+    }, [datasetFilter]);
 
     const applyAnalysisFilters = async () => {
         if (datasetFilter === "all") return;
@@ -1242,7 +1380,7 @@ function SingleDatasetDashboard() {
         ) return;
         autoAnalysisStarted.current = true;
         runAnalysis();
-    }, [analysis, datasetFilter, isLoading, location.state?.autoGenerateDashboard]);
+    }, [analysis, datasetFilter, isLoading, location.state?.uploadSummary, runAnalysis]);
 
     return (
         <main className={`workspace-page workspace-page-empty${isWorkspaceOpen ? "" : " workspace-page-collapsed"}`}>
@@ -1294,7 +1432,7 @@ function SingleDatasetDashboard() {
 
             <section className="workspace-main">
                 <div className="workspace-topbar">
-                    <div><p className="dashboard-eyebrow">ANALYTICAL DASHBOARD</p><h1>{layoutDraft?.title || dataset?.name || "Start with your data"}</h1><p className="workspace-subtitle">{analysis ? `${formatValue(analysis.results.row_count)} rows · ${analysis.results.column_count} columns · analyzed ${new Date(analysis.created_at).toLocaleString()}` : "Upload a dataset to generate charts, quality insights, and a report from your data."}</p></div>
+                    <div><p className="dashboard-eyebrow">ANALYTICAL DASHBOARD</p><h1>{layoutDraft?.title || dataset?.name || "Start with your data"}</h1><p className="workspace-subtitle">{analysis ? "Explore the dataset through charts and visual summaries." : "Upload a dataset to generate charts, quality insights, and a report from your data."}</p></div>
                     <div className="workspace-actions">
                         {analysis && <button className="workspace-analysis-button" type="button" onClick={() => window.print()}>Export visual PDF</button>}
                         <button className="workspace-analysis-button" type="button" onClick={runAnalysis} disabled={isAnalyzing || datasetFilter === "all"}>{analysis ? "Regenerate dashboard" : "Generate dashboard"}</button>
@@ -1332,9 +1470,7 @@ function SingleDatasetDashboard() {
                 </div>
 
                 {error && <section className="analysis-progress-card" role="alert"><div className="analysis-progress-copy"><div><strong>Dashboard data could not be loaded</strong><p>{error}</p></div></div><button className="panel-link" type="button" onClick={() => setRefreshKey((key) => key + 1)}>Try again</button></section>}
-                {location.state?.uploadFailures?.map((failure, index) => <p className="upload-message upload-error" role="alert" key={`${failure}-${index}`}>{failure}</p>)}
-                {layoutMessage && <p className="dashboard-layout-status" role="status">{layoutMessage}</p>}
-                {!analysis && <section className="metric-grid" aria-label="Workspace summary">{selectedMetrics.map((metric) => <article className={`metric-card metric-${metric.tone}`} key={metric.label}><div className="metric-card-head" /><p>{metric.label}</p><strong>{metric.value}</strong><small>{metric.note}</small></article>)}</section>}
+                {location.state?.uploadFailures?.length > 0 && !location.state?.uploadSummary && location.state.uploadFailures.map((failure, index) => <p className="upload-message upload-error" role="alert" key={`${failure}-${index}`}>{failure}</p>)}
 
                 {analysis && <div className="workspace-content-grid dataset-dashboard-grid dashboard-controls-grid">
                     <article className="dashboard-panel dataset-chart-panel">
@@ -1361,6 +1497,148 @@ function SingleDatasetDashboard() {
                         {manualChart && <ManualChartPreview chart={manualChart} />}
                     </article>
                 </div>}
+                {location.state?.uploadSummary && !analysis && <section className="analysis-progress-card" role="status">
+                    <div className="analysis-progress-copy"><div><strong>Upload complete</strong><p>{location.state.uploadSummary}</p>
+                        {location.state.uploadFailures?.map((failure, index) => <p key={`${failure}-${index}`}>{failure}</p>)}
+                    </div></div>
+                </section>}
+                {isAnalyzing && <section className="analysis-progress-card" role="status" aria-live="polite">
+                    <div className="analysis-progress-copy"><div><strong>{analysisJobStatus === "queued" ? "Analysis queued" : "Analyzing dataset"}</strong><p>Approximately {analysisProgress}% complete. You can keep this page open while the worker processes the file.</p></div><strong>{analysisProgress}%</strong></div>
+                    <progress max="100" value={analysisProgress} aria-label="Analysis progress" />
+                </section>}
+                {analysis?.results?.analysis_scope?.sampled && <p className="analysis-progress-card" role="note">Row and missing-value counts cover the full dataset. Distributions, correlations, trends, duplicate checks and outlier checks use a sample of {analysis.results.analysis_scope.rows_analyzed.toLocaleString()} rows.</p>}
+                {analysisMessage && <section className="analysis-progress-card" role="status"><div className="analysis-progress-copy"><div><strong>Analysis not started</strong><p>{analysisMessage}</p></div></div></section>}
+                {isEditingDashboard && layoutDraft && <section className="dashboard-editor" aria-label="Customize dashboard">
+                    <div className="dashboard-editor-heading"><div><h2>Customize dashboard</h2><p>Choose a title, charts, and columns. Changes are saved to your account.</p></div></div>
+                    <label className="dashboard-editor-title">Dashboard title
+                        <input
+                            aria-label="Dashboard title"
+                            maxLength={120}
+                            value={layoutDraft.title}
+                            onChange={(event) => setLayoutDraft((current) => ({ ...current, title: event.target.value }))}
+                        />
+                    </label>
+                    <fieldset className="dashboard-widget-options">
+                        <legend>Visible sections</legend>
+                        {DASHBOARD_WIDGETS.map((widget) => (
+                            <label key={widget.id}>
+                                <input
+                                    type="checkbox"
+                                    checked={layoutDraft.visible_widgets.includes(widget.id)}
+                                    onChange={() => toggleDashboardWidget(widget.id)}
+                                    disabled={layoutDraft.visible_widgets.length === 1 && layoutDraft.visible_widgets.includes(widget.id)}
+                                />
+                                {widget.label}
+                            </label>
+                        ))}
+                    </fieldset>
+                    <div className="dashboard-editor-fields">
+                        <label>Saved template
+                            <select aria-label="Saved dashboard template" defaultValue="" onChange={(event) => applyDashboardTemplate(event.target.value)}>
+                                <option value="">Choose a template</option>
+                                {dashboardTemplates.map((template) => <option value={template.id} key={template.id}>{template.name}</option>)}
+                            </select>
+                        </label>
+                        <label>Dashboard theme
+                            <select aria-label="Dashboard theme" value={dashboardTheme} onChange={(event) => setDashboardTheme(event.target.value)}>
+                                <option value="light">Light</option><option value="dark">Dark</option><option value="teal">Teal</option><option value="executive">Executive</option>
+                            </select>
+                        </label>
+                        <label>X-axis · category
+                            <select
+                                aria-label="Custom chart X-axis category"
+                                value={selectedXAxisColumn?.name || ""}
+                                onChange={(event) => {
+                                    const nextName = event.target.value || null;
+                                    const nextMeasures = Object.keys(axisCharts[nextName]?.measures || {});
+                                    setLayoutDraft((current) => ({
+                                        ...current,
+                                        x_axis_column: nextName,
+                                        y_axis_column: nextMeasures[0] || null,
+                                    }));
+                                }}
+                                disabled={!axisCategoryColumns.length}
+                            >
+                                {axisCategoryColumns.map((column) => <option key={column.name} value={column.name}>{formatColumnName(column.name)}</option>)}
+                                {!axisCategoryColumns.length && <option value="">No chartable categories</option>}
+                            </select>
+                        </label>
+                        <label>Y-axis · measure
+                            <select
+                                aria-label="Custom chart Y-axis measure"
+                                value={selectedYAxisColumn?.name || ""}
+                                onChange={(event) => setLayoutDraft((current) => ({ ...current, y_axis_column: event.target.value || null }))}
+                                disabled={!availableYAxisNames.length}
+                            >
+                                {numericColumns.filter((column) => availableYAxisNames.includes(column.name)).map((column) => <option key={column.name} value={column.name}>{formatColumnName(column.name)}</option>)}
+                                {!availableYAxisNames.length && <option value="">No compatible measures</option>}
+                            </select>
+                        </label>
+                        <label>Value shown
+                            <select aria-label="Custom chart value shown" value={selectedAxisAggregation} onChange={(event) => setLayoutDraft((current) => ({ ...current, axis_aggregation: event.target.value }))}>
+                                <option value="sum">Total</option><option value="average">Average</option><option value="count">Record count</option><option value="min">Minimum</option><option value="max">Maximum</option>
+                            </select>
+                        </label>
+                        <label>Custom chart style
+                            <select aria-label="Custom chart style" value={layoutDraft.axis_chart_type || "bar"} onChange={(event) => setLayoutDraft((current) => ({ ...current, axis_chart_type: event.target.value }))}>
+                                <option value="bar">Bar</option><option value="line">Line</option>
+                            </select>
+                        </label>
+                        {!Object.keys(axisCharts).length && <p className="dashboard-layout-status" role="status">Custom axis data is missing from this saved analysis. Restart the backend, then choose Regenerate dashboard to enable these selectors.</p>}
+                        <label>Value distribution column
+                            <select
+                                aria-label="Value distribution column"
+                                value={layoutDraft.category_column || selectedDistributionColumn?.name || ""}
+                                onChange={(event) => setLayoutDraft((current) => ({ ...current, category_column: event.target.value || null }))}
+                                disabled={!categoricalColumns.length}
+                            >
+                                {categoricalColumns.map((column) => <option key={column.name} value={column.name}>{column.name}</option>)}
+                                {!categoricalColumns.length && <option value="">No category columns</option>}
+                            </select>
+                        </label>
+                        <label>Category chart style
+                            <select
+                                aria-label="Category chart style"
+                                value={layoutDraft.distribution_chart}
+                                onChange={(event) => setLayoutDraft((current) => ({ ...current, distribution_chart: event.target.value }))}
+                            >
+                                <option value="bar">Horizontal bar</option>
+                                <option value="column">Column</option>
+                                <option value="pie">Pie</option>
+                                <option value="donut">Donut</option>
+                            </select>
+                        </label>
+                        <label>Stacked series column
+                            <select aria-label="Stacked series column" value={layoutDraft.series_column || stackedChart?.series_column || ""} onChange={(event) => setLayoutDraft((current) => ({ ...current, series_column: event.target.value || null }))} disabled={categoricalColumns.length < 2}>
+                                <option value="">No stacked series</option>
+                                {categoricalColumns.filter((column) => column.name !== (layoutDraft.category_column || selectedDistributionColumn?.name)).map((column) => <option key={column.name} value={column.name}>{column.name}</option>)}
+                            </select>
+                        </label>
+                        <label>Stacked chart style
+                            <select aria-label="Stacked chart style" value={layoutDraft.stacked_chart || "none"} onChange={(event) => setLayoutDraft((current) => ({ ...current, stacked_chart: event.target.value }))} disabled={!stackedChart}>
+                                <option value="none">Off</option><option value="bar">Stacked bar</option><option value="area">Stacked area</option>
+                            </select>
+                        </label>
+                        <label>Numeric profile column
+                            <select
+                                aria-label="Numeric profile column"
+                                value={layoutDraft.numeric_column || selectedNumericColumn?.name || ""}
+                                onChange={(event) => setLayoutDraft((current) => ({ ...current, numeric_column: event.target.value || null }))}
+                                disabled={!numericColumns.length}
+                            >
+                                {numericColumns.map((column) => <option key={column.name} value={column.name}>{column.name}</option>)}
+                                {!numericColumns.length && <option value="">No numeric columns</option>}
+                            </select>
+                        </label>
+                    </div>
+                    <div className="dashboard-editor-actions">
+                        <button className="workspace-primary-button" type="button" onClick={() => saveDashboardLayout()} disabled={isSavingDashboard || !layoutDraft.title.trim()}>{isSavingDashboard ? "Saving…" : "Save dashboard"}</button>
+                        <input className="dashboard-template-name" aria-label="New template name" placeholder="Template name" value={templateName} onChange={(event) => setTemplateName(event.target.value)} />
+                        <button type="button" className="workspace-analysis-button" onClick={saveDashboardTemplate} disabled={!templateName.trim()}>Save as template</button>
+                        {dashboardTemplates.map((template) => <button type="button" className="dashboard-template-delete" key={template.id} onClick={() => deleteDashboardTemplate(template.id)} aria-label={`Delete ${template.name}`}>Delete {template.name}</button>)}
+                        <button type="button" className="report-preview-close" onClick={cancelDashboardEdit} disabled={isSavingDashboard}>Cancel</button>
+                    </div>
+                </section>}
 
                 {analysis && targetSummary && <section className="outcome-dashboard" aria-label="Outcome dashboard">
                     <div className="outcome-header"><p className="dashboard-eyebrow">GENERATED ANALYTICAL DASHBOARD</p><h2>{formatColumnName(targetSummary.column)} outcome dashboard</h2><p>Explore the overall outcome and how it varies across groups in this dataset.</p></div>
@@ -1559,7 +1837,11 @@ function SingleDatasetDashboard() {
                             <p>{formatValue(analysis.results.row_count)} records across {formatValue(analysis.results.column_count)} fields, with {formatValue(analysis.results.missing_cells)} missing cells and {formatValue(analysis.results.duplicate_rows)} duplicate rows.</p>
                             {measureSummary && <p>Group comparisons show the average recorded value of <strong>{formatColumnName(measureSummary.column)}</strong>. Results are descriptive, not causal conclusions or individual predictions.</p>}
                         </aside>
-                    {analysisView === "summary" && <div className="workspace-content-grid dataset-dashboard-grid">
+                    {(analysisView === "overview" || analysisView === "activity" || analysisView === "summary") && <div className="workspace-content-grid dataset-dashboard-grid">
+                        {(analysisView === "overview" || analysisView === "activity") && visibleWidgets.has("custom-chart") && axisRecords.length > 0 && <article className="dashboard-panel dataset-chart-panel">
+                            <div className="panel-heading"><div><h2>{layoutDraft?.title || "Custom X/Y chart"}</h2><p>Compare a selected category and measure.</p></div></div>
+                            <AxisChart records={axisRecords} xAxis={selectedXAxisColumn?.name} yAxis={selectedYAxisColumn?.name} chartType={layoutDraft?.axis_chart_type || "bar"} />
+                        </article>}
                         {trend.length > 0 && <article className="dashboard-panel dataset-chart-panel dashboard-trend-panel">
                             <div className="panel-heading"><div><h2>{formatColumnName(trendMeasureColumn)} over time</h2><p>{formatColumnName(trendDateColumn)} trend with clickable period drill-down.</p></div><div className="dataset-chart-heading-controls"><label className="dataset-chart-select">Chart style<select aria-label="Trend chart style" value={trendChartType} onChange={(event) => setTrendChartType(event.target.value)}><option value="bar">Bars</option><option value="area">Area</option></select></label><label className="dataset-chart-select">Range<select aria-label="Trend range" value={trendRange} onChange={(event) => setTrendRange(event.target.value)}><option value="all">All periods</option><option value="6">Last 6</option><option value="3">Last 3</option></select></label></div></div>
                             <TrendChart trend={visibleTrend} measureColumn={trendMeasureColumn} chartType={trendChartType} onSelect={setSelectedTrendPoint} />
@@ -1590,21 +1872,12 @@ function SingleDatasetDashboard() {
                         </article>}
                         {(analysisView === "overview" || analysisView === "activity") && visibleWidgets.has("numeric-profile") && <article className="dashboard-panel dataset-chart-panel">
                             <div className="panel-heading">
-                                <div><h2>{selectedNumericColumn ? `${formatColumnName(selectedNumericColumn.name)} summary` : "Numeric summary"}</h2><p>Range and central tendency for this measure.</p></div>
-                                {selectedNumericColumn && <span className="dataset-chart-selected-column">{selectedNumericColumn.name}</span>}
-                            </div>
-                            {selectedNumericColumn
-                                ? <NumericProfileChart column={selectedNumericColumn} />
-                                : <p className="dataset-chart-empty">No numeric columns were detected in this dataset.</p>}
-                        </article>}
-                        {(analysisView === "overview" || analysisView === "activity") && visibleWidgets.has("numeric-profile") && <article className="dashboard-panel dataset-chart-panel">
-                            <div className="panel-heading">
-                                <div><h2>{selectedNumericColumn ? `${formatColumnName(selectedNumericColumn.name)} ranges` : "Value ranges"}</h2><p>How records are distributed across numeric ranges.</p></div>
+                                <div><h2>{selectedNumericColumn ? `${formatColumnName(selectedNumericColumn.name)} distribution` : "Numeric distribution"}</h2><p>Frequency across value ranges.</p></div>
                                 {selectedNumericColumn && <span className="dataset-chart-selected-column">{selectedNumericColumn.name}</span>}
                             </div>
                             {selectedNumericColumn
                                 ? <HistogramChart column={selectedNumericColumn} />
-                                : <p className="dataset-chart-empty">A histogram appears when the dataset contains a numeric column.</p>}
+                                : <p className="dataset-chart-empty">No numeric columns were detected in this dataset.</p>}
                         </article>}
                         {(analysisView === "overview" || analysisView === "summary") && visibleWidgets.has("missing-values") && <article className="dashboard-panel dataset-chart-panel">
                                 <div className="panel-heading"><div><h2>Data completeness</h2><p>Fields that need the most attention</p></div></div>

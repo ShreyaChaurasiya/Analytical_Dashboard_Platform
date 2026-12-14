@@ -35,7 +35,7 @@ from app.services.validation_service import (
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-MAX_UPLOAD_SIZE = 2 * 1024 * 1024 * 1024
+MAX_UPLOAD_SIZE = 1 * 1024 * 1024 * 1024
 MAX_PREVIEW_SIZE = 10 * 1024 * 1024
 
 
@@ -65,7 +65,7 @@ async def _read_and_preview(
     if len(content) > MAX_PREVIEW_SIZE:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="File previews are limited to 10 MB. Dataset uploads support files up to 2 GB.",
+            detail="File previews are limited to 10 MB. Dataset uploads support files up to 1 GB.",
         )
     if not content:
         raise HTTPException(
@@ -121,7 +121,7 @@ async def upload_dataset(
     except DatasetUploadTooLargeError as error:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="Dataset files must be 2 GB or smaller.",
+            detail="Dataset files must be 1 GB or smaller.",
         ) from error
     except ValueError as error:
         raise HTTPException(

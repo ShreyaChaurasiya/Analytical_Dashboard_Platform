@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 DashboardWidget = Literal[
+    "custom-chart",
     "value-distribution",
     "numeric-profile",
     "missing-values",
@@ -22,13 +23,17 @@ class DashboardLayoutUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     title: str = Field(min_length=1, max_length=120)
-    visible_widgets: list[DashboardWidget] = Field(min_length=1, max_length=6)
+    visible_widgets: list[DashboardWidget] = Field(min_length=1, max_length=7)
     category_column: str | None = Field(default=None, max_length=255)
     numeric_column: str | None = Field(default=None, max_length=255)
+    x_axis_column: str | None = Field(default=None, max_length=255)
+    y_axis_column: str | None = Field(default=None, max_length=255)
     series_column: str | None = Field(default=None, max_length=255)
     distribution_chart: Literal["bar", "column", "pie", "donut"] = "bar"
+    axis_chart_type: Literal["bar", "line"] = "bar"
     stacked_chart: Literal["none", "bar", "area"] = "none"
     aggregation: Literal["sum", "average", "count", "min", "max"] = "sum"
+    axis_aggregation: Literal["sum", "average", "count", "min", "max"] = "sum"
 
     @field_validator("title")
     @classmethod

@@ -55,6 +55,7 @@ def _default_dashboard_layout(dataset: Dataset) -> dict:
     return {
         "title": dataset.name[:120],
         "visible_widgets": [
+            "custom-chart",
             "value-distribution",
             "numeric-profile",
             "missing-values",
@@ -64,10 +65,14 @@ def _default_dashboard_layout(dataset: Dataset) -> dict:
         ],
         "category_column": None,
         "numeric_column": None,
+        "x_axis_column": None,
+        "y_axis_column": None,
         "series_column": None,
         "distribution_chart": "bar",
+        "axis_chart_type": "bar",
         "stacked_chart": "none",
         "aggregation": "sum",
+        "axis_aggregation": "sum",
     }
 
 
@@ -107,6 +112,7 @@ def update_dashboard_layout(
         .limit(1)
     )
     columns = analysis.results.get("columns", []) if analysis else []
+    axis_charts = analysis.results.get("axis_charts", {}) if analysis else {}
     column_types = {
         column.get("name"): column.get("inferred_type")
         for column in columns
@@ -122,6 +128,18 @@ def update_dashboard_layout(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Choose a numeric column for the numeric profile.",
         )
+    if update.x_axis_column and update.x_axis_column not in axis_charts:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Choose a supported categorical field for the X-axis.",
+        )
+    if update.y_axis_column:
+        available_measures = axis_charts.get(update.x_axis_column or "", {}).get("measures", {})
+        if update.y_axis_column not in available_measures:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Choose a numeric field available for the selected X-axis.",
+            )
     if update.series_column and column_types.get(update.series_column) not in {"categorical", "boolean"}:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Choose a categorical or boolean column for the chart series.")
     if update.stacked_chart != "none" and (not update.category_column or not update.series_column or not update.numeric_column):

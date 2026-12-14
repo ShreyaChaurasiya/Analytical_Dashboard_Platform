@@ -1,57 +1,157 @@
-"""Background analysis and non-destructive cleaning tasks."""
+"""Celery tasks for background dataset processing."""
 
 import logging
-from datetime import datetime, timezone
 
 from sqlalchemy import select
-from sqlalchemy.exc import SQLAlchemyError
 
 from app.db.session import SessionLocal
 from app.models.analysis import Analysis
 from app.models.dataset import Dataset
-from app.models.job import AnalysisJob
+from app.models.dataset_version import DatasetVersion
+from app.models.job import Job
 from app.models.quality_issue import QualityIssue
+from app.models.user import User  # noqa: F401 - registers foreign-key target metadata
+from app.services.analysis_input_service import load_analysis_input
 from app.services.analysis_service import analyze_dataframe, clean_dataframe
-from app.services.dataset_service import latest_version
+from app.services.job_service import mark_finished, mark_running, update_progress
 from app.services.quality_service import find_quality_issues
 from app.services.storage_service import get_dataset_file_path
-from app.services.validation_service import load_dataset_dataframe
+from app.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
 
 
-def process_analysis_job(job_id: str) -> None:
+def _quality_issues_for_input(dataframe, analysis_input, scope: dict) -> list[dict]:
+    issues = find_quality_issues(dataframe)
+    partial_numeric_columns = set(
+        analysis_input.preparation_summary.get("partially_numeric_columns", [])
+    )
+    if partial_numeric_columns:
+        issues = [
+            issue
+            for issue in issues
+            if not (
+                issue["issue_type"] == "inconsistent_numeric_values"
+                and issue["column_name"] in partial_numeric_columns
+            )
+        ]
+        parseable = analysis_input.preparation_summary.get(
+            "numeric_parseable_values", {}
+        )
+        populated = analysis_input.preparation_summary.get(
+            "numeric_populated_values", {}
+        )
+        for column_name in sorted(partial_numeric_columns):
+            valid_count = int(parseable.get(column_name, 0))
+            populated_count = int(populated.get(column_name, 0))
+            invalid_count = max(0, populated_count - valid_count)
+            issues.append(
+                {
+                    "issue_type": "inconsistent_numeric_values",
+                    "column_name": column_name,
+                    "severity": "medium",
+                    "affected_rows": invalid_count,
+                    "description": (
+                        f"{invalid_count} of {populated_count} populated values could not be read "
+                        "as numbers; the column was kept unchanged for review."
+                    ),
+                    "details": {
+                        "numeric_values": valid_count,
+                        "unparsed_values": invalid_count,
+                        "populated_values": populated_count,
+                        "scope": "Exact count across the full dataset.",
+                    },
+                }
+            )
+    if not analysis_input.sampled:
+        return issues
+
+    # Missing counts were accumulated over every batch; the other findings come
+    # from the bounded sample and are labeled as such for downstream readers.
+    issues = [issue for issue in issues if issue["issue_type"] != "missing_values"]
+    row_count = analysis_input.row_count
+    for column_name, missing_count in analysis_input.exact_missing_by_column.items():
+        if not missing_count:
+            continue
+        percentage = round(missing_count / max(1, row_count) * 100, 2)
+        issues.append(
+            {
+                "issue_type": "missing_values",
+                "column_name": column_name,
+                "severity": "high" if percentage >= 50 else "medium",
+                "affected_rows": missing_count,
+                "description": (
+                    f"{missing_count} of {row_count} rows ({percentage}%) have a missing value."
+                ),
+                "details": {
+                    "missing_count": missing_count,
+                    "row_count": row_count,
+                    "percentage": percentage,
+                    "scope": "Exact count across the full dataset.",
+                },
+            }
+        )
+    for issue in issues:
+        issue["details"] = {
+            **(issue.get("details") or {}),
+            "analysis_scope": scope,
+        }
+        issue["description"] += (
+            f" Checked in a sample of {scope['rows_analyzed']:,} of "
+            f"{scope['total_rows']:,} rows."
+        )
+    return issues
+
+
+@celery_app.task(name="app.workers.tasks.process_analysis_job", bind=True)
+def process_analysis_job(self, job_id: str) -> None:
     db = SessionLocal()
     try:
-        job = db.get(AnalysisJob, job_id)
-        if job is None or job.status != "queued":
+        job = db.get(Job, job_id)
+        if job is None or job.status in {"done", "failed"}:
             return
-        job.status = "running"
-        db.commit()
-
-        dataset = db.scalar(
-            select(Dataset).where(
-                Dataset.id == job.dataset_id,
-                Dataset.owner_id == job.owner_id,
-            )
-        )
-        if dataset is None:
-            raise ValueError("The dataset is no longer available.")
-        version = latest_version(dataset)
-        if version is None:
-            raise ValueError("The dataset has no uploaded file version.")
-
+        job.celery_task_id = self.request.id
+        mark_running(db, job)
+        dataset = db.get(Dataset, job.dataset_id)
+        version = db.get(DatasetVersion, job.dataset_version_id)
+        if dataset is None or version is None:
+            raise ValueError("The dataset version for this job is no longer available.")
         path = get_dataset_file_path(version.file_path)
-        dataframe = load_dataset_dataframe(path.read_bytes(), dataset.file_type or "")
-        cleaned = clean_dataframe(dataframe)
-        results = analyze_dataframe(cleaned)
-        issues = find_quality_issues(cleaned)
+        if not path.is_file():
+            raise ValueError("The stored dataset file is unavailable.")
 
-        version.row_count = results["row_count"]
-        version.column_count = results["column_count"]
-        version.missing_cells = results["missing_cells"]
-        version.status = "analyzed"
-        dataset.status = "analyzed"
+        data = load_analysis_input(
+            path,
+            dataset.file_type or "",
+            report_progress=lambda value: update_progress(db, job, value),
+        )
+        analysis_scope = {
+            "method": "sample" if data.sampled else "full",
+            "total_rows": data.row_count,
+            "rows_analyzed": len(data.dataframe),
+            "sampled": data.sampled,
+            "exact_metrics": ["row_count", "missing_cells", "per_column_missing_counts"],
+            "sample_metrics": (
+                ["distributions", "correlations", "trends", "duplicates", "outliers"]
+                if data.sampled
+                else []
+            ),
+        }
+        update_progress(db, job, 70)
+        cleaned_dataframe = clean_dataframe(data.dataframe)
+        results = analyze_dataframe(
+            cleaned_dataframe, type_overrides=data.type_overrides
+        )
+        results["row_count"] = data.row_count
+        results["missing_cells"] = data.exact_missing_cells
+        results["analysis_scope"] = analysis_scope
+        results["preparation_summary"] = data.preparation_summary
+        for column in results["columns"]:
+            if column["name"] in data.exact_missing_by_column:
+                column["missing_count"] = data.exact_missing_by_column[column["name"]]
+
+        update_progress(db, job, 84)
+        issues = _quality_issues_for_input(cleaned_dataframe, data, analysis_scope)
         analysis = Analysis(
             dataset_id=dataset.id,
             dataset_version_id=version.id,
@@ -61,30 +161,28 @@ def process_analysis_job(job_id: str) -> None:
         db.flush()
         db.add_all(
             [
-                QualityIssue(
-                    dataset_id=dataset.id,
-                    analysis_id=analysis.id,
-                    **issue,
-                )
+                QualityIssue(dataset_id=dataset.id, analysis_id=analysis.id, **issue)
                 for issue in issues
             ]
         )
-        job.status = "completed"
-        job.completed_at = datetime.now(timezone.utc)
-        job.error_message = None
+        job.analysis_id = analysis.id
+        job.status = "done"
+        job.progress = 100
+        from datetime import datetime, timezone
+
+        job.finished_at = datetime.now(timezone.utc)
+        job.error = None
         db.commit()
-    except Exception:
+    except Exception as error:
         db.rollback()
-        logger.exception("Background analysis job %s failed.", job_id)
-        job = db.get(AnalysisJob, job_id)
-        if job is not None:
-            job.status = "failed"
-            job.error_message = "Analysis could not be completed. Please retry."
-            job.completed_at = datetime.now(timezone.utc)
-            try:
-                db.commit()
-            except SQLAlchemyError:
-                db.rollback()
-                logger.exception("Could not save failure state for analysis job %s.", job_id)
+        logger.exception("Analysis job %s failed.", job_id)
+        job = db.scalar(select(Job).where(Job.id == job_id))
+        if job is not None and job.status not in {"done", "failed"}:
+            public_error = (
+                str(error) or "The dataset could not be analyzed."
+                if isinstance(error, (ValueError, UnicodeError))
+                else "Analysis failed because of an unexpected processing error. Please try again."
+            )
+            mark_finished(db, job, error=public_error)
     finally:
         db.close()

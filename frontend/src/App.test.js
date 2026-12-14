@@ -11,32 +11,10 @@ test("shows the public landing page to visitors who are not signed in", () => {
   );
 
   expect(screen.getByRole("heading", { name: /Make your data make sense/i })).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Get started" })).toHaveAttribute("href", "/register");
+  expect(screen.getByRole("link", { name: "Register" })).toHaveAttribute("href", "/registration");
   expect(screen.queryByRole("button", { name: "Download" })).not.toBeInTheDocument();
-});
-
-test("hides home hero sign-up prompts after sign-in", async () => {
-  window.localStorage.clear();
-  render(
-    <MemoryRouter initialEntries={["/"]}>
-      <App />
-    </MemoryRouter>,
-  );
-  const homeHero = within(screen.getByRole("region", { name: /Make your data make sense/i }));
-  expect(homeHero.getByRole("link", { name: "Login" })).toBeInTheDocument();
-  expect(homeHero.getByRole("link", { name: "Get started" })).toBeInTheDocument();
-  expect(homeHero.getByText(/Register to receive your sign-in username/)).toBeInTheDocument();
-
-  act(() => {
-    window.localStorage.setItem("adp-access-token", "test-token");
-    window.dispatchEvent(new Event("adp-auth-changed"));
-  });
-
-  await waitFor(() => {
-    expect(homeHero.queryByRole("link", { name: "Login" })).not.toBeInTheDocument();
-    expect(homeHero.queryByRole("link", { name: "Get started" })).not.toBeInTheDocument();
-    expect(homeHero.queryByText(/Register to receive your sign-in username/)).not.toBeInTheDocument();
-  });
+  expect(screen.queryByRole("link", { name: "Login" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Get started" })).not.toBeInTheDocument();
 });
 
 test("redirects unauthenticated dashboard visitors to login", () => {

@@ -1,8 +1,23 @@
+:root {
+  --adp-ink: #172c3b;
+  --adp-ink-soft: #536775;
+  --adp-primary: #1764a0;
+  --adp-primary-dark: #124b78;
+  --adp-primary-wash: #eaf3fb;
+  --adp-saffron: #e78b32;
+  --adp-saffron-wash: #fff4e8;
+  --adp-blue: #174d75;
+  --adp-paper: #f5f8fb;
+  --adp-line: #dce6ee;
+}
+
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
     'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
     sans-serif;
+  color: var(--adp-ink);
+  background: var(--adp-paper);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
