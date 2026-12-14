@@ -8,7 +8,7 @@ jest.mock("../api/client", () => ({
     apiRequest: jest.fn(),
 }));
 
-test("builds charts and insights from a selected dataset analysis", async () => {
+test("uses dataset features for a non-outcome dashboard and keeps controls available", async () => {
     const dataset = {
         id: 5,
         name: "Monthly sales",
@@ -71,6 +71,26 @@ test("builds charts and insights from a selected dataset analysis", async () => 
                 title: "Relationships between numeric measures",
                 measures: ["revenue", "cost"],
             }],
+            measure_summary: {
+                column: "revenue",
+                count: 2,
+                mean: 15,
+                median: 15,
+                minimum: 12,
+                maximum: 18,
+                sum: 30,
+            },
+            measure_segment_charts: [{
+                dimension: "region",
+                title: "Region",
+                subtitle: "Average revenue by group",
+                measure_column: "revenue",
+                aggregation: "mean",
+                points: [
+                    { label: "North", value: 12, count: 1 },
+                    { label: "South", value: 18, count: 1 },
+                ],
+            }],
         },
     };
     apiRequest.mockImplementation(async (path, options = {}) => {
@@ -108,47 +128,88 @@ test("builds charts and insights from a selected dataset analysis", async () => 
     expect(await screen.findByRole("heading", { name: "Monthly sales" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Dataset overview dashboard" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Monthly sales dashboard" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Dataset snapshot" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Revenue summary", level: 3 })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Region" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Findings to review" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Outcome dashboard" })).not.toBeInTheDocument();
     const dashboardControls = container.querySelector(".dashboard-controls-grid");
-    const firstChartPanel = container.querySelector(".dataset-dashboard-grid:not(.dashboard-controls-grid) .dataset-chart-panel");
-    expect(dashboardControls.compareDocumentPosition(firstChartPanel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const firstFeatureCard = container.querySelector(".generic-measure-segment-grid .outcome-segment-card");
+    expect(dashboardControls.compareDocumentPosition(firstFeatureCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Dashboard filters" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Build a chart" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Category breakdown" })).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "Bar chart showing the most common values in region" })).toBeInTheDocument();
-    expect(screen.queryByRole("img", { name: "Bar chart showing the most common values in KaggleTeamId" })).not.toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "Numeric summary statistics for revenue" })).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "Histogram showing the frequency distribution of revenue" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Category breakdown" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Numeric summary" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Relationships between measures" })).not.toBeInTheDocument();
     expect(screen.queryByText("Relationships between numeric measures")).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Data quality checks" })).toBeInTheDocument();
-    expect(screen.getByText("Review the missing values or duplicate rows before using this data.")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Data completeness" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Dataset fields" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "About this data" })).toBeInTheDocument();
     expect(screen.getByText(/3 rows · 3 columns/)).toBeInTheDocument();
-    expect(screen.getByText("Record count by region")).toBeInTheDocument();
-    expect(screen.getByText("Distribution of revenue")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Customize dashboard" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Customize dashboard" })).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Category chart style"), { target: { value: "column" } });
+});
 
-    expect(await screen.findByText("Your dashboard changes have been saved.")).toBeInTheDocument();
-    expect(apiRequest).toHaveBeenCalledWith(
-        "/api/dashboard/datasets/5/layout",
-        expect.objectContaining({
-            method: "PUT",
-            body: expect.stringContaining('"distribution_chart":"column"'),
-        }),
+test("renders field-specific cards for a categorical-only dataset", async () => {
+    const dataset = {
+        id: 8,
+        name: "Regional plans",
+        original_filename: "plans.csv",
+        file_type: "csv",
+        file_size: 128,
+        status: "uploaded",
+        created_at: "2026-11-05T00:00:00Z",
+        row_count: 4,
+        column_count: 3,
+        missing_cells: 0,
+        version_number: 1,
+        headers: ["CustomerID", "Region", "Plan"],
+        preview_rows: [],
+    };
+    const analysis = {
+        id: 10,
+        dataset_id: 8,
+        created_at: "2026-11-05T00:01:00Z",
+        quality_issue_count: 0,
+        results: {
+            row_count: 4,
+            column_count: 3,
+            missing_cells: 0,
+            duplicate_rows: 0,
+            columns: [
+                { name: "CustomerID", inferred_type: "numeric", classification: "identifier", missing_count: 0, unique_count: 4, top_values: [] },
+                { name: "Region", inferred_type: "categorical", classification: "categorical", missing_count: 0, unique_count: 2, top_values: [{ value: "North", count: 2 }, { value: "South", count: 2 }] },
+                { name: "Plan", inferred_type: "categorical", classification: "categorical", missing_count: 0, unique_count: 2, top_values: [{ value: "Basic", count: 3 }, { value: "Premium", count: 1 }] },
+            ],
+            feature_distribution_charts: [
+                { dimension: "Region", title: "Region", subtitle: "Records by Region", points: [{ label: "North", count: 2 }, { label: "South", count: 2 }] },
+                { dimension: "Plan", title: "Plan", subtitle: "Records by Plan", points: [{ label: "Basic", count: 3 }, { label: "Premium", count: 1 }] },
+            ],
+        },
+    };
+    apiRequest.mockImplementation(async (path) => {
+        if (path === "/api/datasets") return [dataset];
+        if (path === "/api/reports" || path === "/api/dashboard/exports") return [];
+        if (path === "/api/settings") return { dashboard_default_dataset_id: 8, dashboard_analysis_view: "overview", dashboard_time_range: "all" };
+        if (path.endsWith("/layout")) return { title: "Regional plans", visible_widgets: [], category_column: null, numeric_column: null };
+        if (path.endsWith("/dashboard")) return dataset;
+        if (path.endsWith("/analysis")) return analysis;
+        if (path.endsWith("/issues")) return [];
+        throw new Error(`Unexpected request: ${path}`);
+    });
+
+    render(
+        <MemoryRouter initialEntries={["/dashboard"]}>
+            <Dashboard />
+        </MemoryRouter>,
     );
-    const savedLayoutCall = apiRequest.mock.calls.find(([path, options]) =>
-        path === "/api/dashboard/datasets/5/layout" && options?.method === "PUT",
-    );
-    const savedWidgets = JSON.parse(savedLayoutCall[1].body).visible_widgets;
-    expect(savedWidgets).toContain("data-quality");
-    expect(savedWidgets).not.toContain("correlations");
-    fireEvent.change(screen.getByLabelText("Category chart style"), { target: { value: "pie" } });
-    expect(await screen.findByRole("img", { name: "Pie chart showing category shares for region" })).toBeInTheDocument();
+
+    expect(await screen.findByRole("heading", { name: "Regional plans dashboard" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Region" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Plan" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Category breakdown" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Numeric summary" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Dashboard filters" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Build a chart" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Dimension")).toHaveValue("Region");
+    expect(screen.queryByRole("option", { name: "CustomerID" })).not.toBeInTheDocument();
 });
 
 test("keeps dashboard controls available and applies filters and custom charts", async () => {

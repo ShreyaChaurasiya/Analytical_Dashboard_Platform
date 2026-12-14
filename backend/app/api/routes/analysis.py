@@ -185,7 +185,15 @@ def get_latest_analysis(
     )
     if analysis is None:
         return None
-    enriched_fields = {"filters", "target", "segment_charts", "supporting_metrics"}
+    enriched_fields = {
+        "filters",
+        "target",
+        "segment_charts",
+        "measure_summary",
+        "measure_segment_charts",
+        "feature_distribution_charts",
+        "supporting_metrics",
+    }
     if not enriched_fields.issubset(analysis.results):
         version = latest_version(dataset)
         if version is not None and version.id == analysis.dataset_version_id:

@@ -3969,6 +3969,7 @@ html[data-adp-contrast="high"] .site-header .site-header-navigation a { border: 
 .generic-record-total { display: flex; min-height: 112px; flex-direction: column; align-items: center; justify-content: center; border-radius: 12px; background: #e3f7f3; text-align: center; }
 .generic-record-total strong { color: #1b8062; font-size: clamp(18px, 2vw, 25px); }
 .generic-record-total span { color: #287c74; font-size: 10px; font-weight: 700; text-transform: uppercase; }
+.generic-measure-value { display: grid; width: 86px; height: 86px; flex: 0 0 86px; place-items: center; border-radius: 50%; background: #e3f7f3; color: #1b8062; font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .outcome-kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .outcome-kpi-grid article { min-width: 0; min-height: 82px; padding: 14px; }
 .outcome-kpi-grid span, .outcome-kpi-grid small { display: block; color: #617184; }
@@ -4016,6 +4017,7 @@ html[data-adp-theme="dark"] .outcome-rate-copy h3,
 html[data-adp-theme="dark"] .outcome-class-counts strong,
 html[data-adp-theme="dark"] .outcome-kpi-grid strong,
 html[data-adp-theme="dark"] .generic-record-total strong,
+html[data-adp-theme="dark"] .generic-measure-value,
 html[data-adp-theme="dark"] .outcome-segment-card h3,
 html[data-adp-theme="dark"] .outcome-section-heading h3,
 html[data-adp-theme="dark"] .outcome-about-data h3,
@@ -4044,6 +4046,7 @@ html[data-adp-theme="dark"] .outcome-class-counts div,
 html[data-adp-theme="dark"] .outcome-explorer-result,
 html[data-adp-theme="dark"] .outcome-findings-list > div { background: #25342a; }
 html[data-adp-theme="dark"] .generic-record-total { background: #25342a; }
+html[data-adp-theme="dark"] .generic-measure-value { background: #25342a; }
 html[data-adp-theme="dark"] .outcome-explorer-controls select { border-color: #475b4a; background: #17211b; color: #e8efe9; }
 html[data-adp-theme="dark"] .outcome-label { color: #d7e2da; }
 html[data-adp-theme="dark"] .outcome-segment-benchmark { color: #b7c7bc; }

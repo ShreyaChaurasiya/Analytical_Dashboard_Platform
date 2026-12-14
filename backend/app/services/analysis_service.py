@@ -239,6 +239,108 @@ def _build_segment_charts(data: pd.DataFrame, columns: list[dict], target_column
     return charts, warnings
 
 
+def _build_measure_segment_charts(
+    data: pd.DataFrame,
+    columns: list[dict],
+    measure_column: str,
+) -> list[dict]:
+    measure = pd.to_numeric(data[measure_column], errors="coerce")
+    charts = []
+    for column in columns:
+        name = column["name"]
+        if (
+            name == measure_column
+            or column["classification"] == "identifier"
+        ):
+            continue
+
+        if (
+            column["inferred_type"] in {"categorical", "boolean"}
+            and 2 <= column["unique_count"] <= 12
+        ):
+            frame = pd.DataFrame({
+                "label": data[name].astype("string").fillna("(blank)"),
+                "measure": measure,
+            }).dropna(subset=["measure"])
+            grouped = frame.groupby("label", sort=False)["measure"].agg(["mean", "count"])
+            grouped = grouped.sort_values("mean", ascending=False).head(8)
+            subtitle = f"Average {measure_column} by group"
+        elif (
+            column["inferred_type"] == "numeric"
+            and column["unique_count"] > 6
+        ):
+            dimension = pd.to_numeric(data[name], errors="coerce")
+            try:
+                bins = pd.qcut(
+                    dimension,
+                    q=min(6, int(dimension.nunique())),
+                    duplicates="drop",
+                )
+            except ValueError:
+                continue
+            frame = pd.DataFrame({"label": bins, "measure": measure}).dropna()
+            grouped = frame.groupby("label", sort=True, observed=True)["measure"].agg(["mean", "count"])
+            subtitle = f"Average {measure_column} across {name} ranges"
+        else:
+            continue
+
+        if grouped.empty:
+            continue
+        charts.append({
+            "dimension": name,
+            "title": name.replace("_", " ").title(),
+            "subtitle": subtitle,
+            "measure_column": measure_column,
+            "aggregation": "mean",
+            "points": [
+                {
+                    "label": str(label),
+                    "value": round(float(row["mean"]), 4),
+                    "count": int(row["count"]),
+                }
+                for label, row in grouped.iterrows()
+            ],
+        })
+        if len(charts) >= 8:
+            break
+    return charts
+
+
+def _build_feature_distribution_charts(
+    data: pd.DataFrame,
+    columns: list[dict],
+) -> list[dict]:
+    charts = []
+    for column in columns:
+        if (
+            column["classification"] == "identifier"
+            or column["inferred_type"] not in {"categorical", "boolean"}
+            or not 2 <= column["unique_count"] <= 12
+        ):
+            continue
+        counts = (
+            data[column["name"]]
+            .astype("string")
+            .fillna("(blank)")
+            .value_counts(sort=True)
+            .head(8)
+        )
+        if counts.empty:
+            continue
+        charts.append({
+            "dimension": column["name"],
+            "title": column["name"].replace("_", " ").title(),
+            "subtitle": f"Records by {column['name']}",
+            "points": [
+                {"label": str(label), "count": int(count)}
+                for label, count in counts.items()
+            ],
+        })
+        if len(charts) >= 8:
+            break
+    return charts
+
+
 def _column_type(series: pd.Series) -> tuple[str, pd.Series | None]:
     values = series.loc[~_missing_mask(series)]
     if values.empty:
@@ -429,9 +531,35 @@ def analyze_dataframe(data: pd.DataFrame) -> dict:
 
     target_column, positive_label = _detect_target(data, columns)
     segment_charts = []
+    measure_segment_charts = []
+    feature_distribution_charts = []
     analytical_warnings = []
     target_summary = None
+    measure_summary = None
     supporting_metrics = {}
+    if measure_column and not target_column:
+        measure_stats = next(
+            (column["statistics"] for column in columns if column["name"] == measure_column),
+            None,
+        )
+        if measure_stats:
+            measure_values = pd.to_numeric(data[measure_column], errors="coerce")
+            measure_summary = {
+                "column": measure_column,
+                "count": int(measure_values.notna().sum()),
+                "mean": measure_stats["mean"],
+                "median": measure_stats["median"],
+                "minimum": measure_stats["minimum"],
+                "maximum": measure_stats["maximum"],
+                "sum": measure_stats["sum"],
+            }
+            measure_segment_charts = _build_measure_segment_charts(
+                data,
+                columns,
+                measure_column,
+            )
+    elif not target_column:
+        feature_distribution_charts = _build_feature_distribution_charts(data, columns)
     for metric_name, terms, statistic in (
         ("average", ("cgpa", "score", "rating", "grade"), "mean"),
         ("median", ("cost", "amount", "price", "income", "revenue"), "median"),
@@ -477,6 +605,9 @@ def analyze_dataframe(data: pd.DataFrame) -> dict:
         "dataset_summary": insights[0]["text"],
         "target": target_summary,
         "segment_charts": segment_charts,
+        "measure_summary": measure_summary,
+        "measure_segment_charts": measure_segment_charts,
+        "feature_distribution_charts": feature_distribution_charts,
         "analytical_warnings": analytical_warnings,
         "supporting_metrics": supporting_metrics,
     }
