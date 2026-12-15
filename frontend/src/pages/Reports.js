@@ -2,6 +2,112 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { API_BASE_URL, apiRequest } from "../api/client";
 
+function formatReportValue(value) {
+    if (value === null || value === undefined || value === "") return "—";
+    return typeof value === "number"
+        ? value.toLocaleString(undefined, { maximumFractionDigits: 2 })
+        : String(value);
+}
+
+function getDashboardReportCharts(data) {
+    const charts = [];
+    const target = data.target || {};
+    if (target.class_counts) {
+        const total = Object.values(target.class_counts).reduce((sum, count) => sum + Number(count || 0), 0);
+        charts.push({
+            title: `${target.column} distribution`,
+            description: "Observed record counts in each outcome class.",
+            rows: Object.entries(target.class_counts)
+                .sort((first, second) => Number(second[1]) - Number(first[1]))
+                .map(([group, count]) => ({
+                    group,
+                    records: count,
+                    metric: total ? `${(Number(count) / total * 100).toFixed(1)}%` : "—",
+                })),
+            metricLabel: "Share",
+        });
+    }
+
+    (data.segment_charts || []).forEach((chart) => charts.push({
+        title: `${chart.title} · outcome rate`,
+        description: chart.subtitle,
+        metricLabel: `${target.positive_label || "Positive"} rate`,
+        rows: (chart.points || []).map((point) => ({
+            group: point.label,
+            records: point.count,
+            metric: `${formatReportValue(point.rate)}%`,
+        })),
+    }));
+
+    (data.class_feature_charts || []).forEach((chart) => charts.push({
+        title: `${chart.title} · class mix`,
+        description: chart.subtitle,
+        metricLabel: "Class counts",
+        rows: (chart.points || []).map((point) => ({
+            group: point.label,
+            records: point.count,
+            metric: Object.entries(point.class_counts || {})
+                .filter(([, count]) => Number(count) > 0)
+                .map(([label, count]) => `${label}: ${formatReportValue(count)}`)
+                .join("; ") || "—",
+        })),
+    }));
+
+    (data.measure_segment_charts || []).forEach((chart) => charts.push({
+        title: `${chart.title} · measure comparison`,
+        description: chart.subtitle,
+        metricLabel: `Average ${chart.measure_column || data.measure_summary?.column || "measure"}`,
+        rows: (chart.points || []).map((point) => ({
+            group: point.label,
+            records: point.count,
+            metric: formatReportValue(point.value),
+        })),
+    }));
+
+    (data.feature_distribution_charts || []).forEach((chart) => charts.push({
+        title: `${chart.title} · value distribution`,
+        description: chart.subtitle,
+        metricLabel: "Records",
+        rows: (chart.points || []).map((point) => ({
+            group: point.label,
+            records: point.count,
+            metric: formatReportValue(point.count),
+        })),
+    }));
+
+    if (!target.column) {
+        (data.columns || [])
+            .filter((column) => column.inferred_type === "numeric"
+                && column.classification !== "identifier"
+                && column.histogram?.length)
+            .slice(0, 8)
+            .forEach((column) => charts.push({
+                title: `${column.name} · numeric distribution`,
+                description: "Record frequency across the value ranges shown on the dashboard.",
+                metricLabel: "Records",
+                rows: column.histogram.map((bin) => ({
+                    group: `${formatReportValue(bin.start)}–${formatReportValue(bin.end)}`,
+                    records: bin.count,
+                    metric: formatReportValue(bin.count),
+                })),
+            }));
+    }
+
+    if (data.trend?.length) {
+        charts.push({
+            title: `${data.measure_summary?.column || "Measure"} over time`,
+            description: `Trend grouped by ${data.date_column || "date"}.`,
+            metricLabel: "Value",
+            rows: data.trend.map((point) => ({
+                group: point.period,
+                records: point.count,
+                metric: formatReportValue(point.value),
+            })),
+        });
+    }
+    return charts.filter((chart) => chart.rows.length);
+}
+
 function Reports() {
     const [datasets, setDatasets] = useState([]);
     const [reports, setReports] = useState([]);
@@ -189,6 +295,7 @@ function Reports() {
             || report.format.toLowerCase().includes(searchText);
         return matchesFormat && matchesQuery;
     });
+    const previewCharts = previewData ? getDashboardReportCharts(previewData) : [];
 
     return (
         <main className="reports-page">
@@ -196,7 +303,7 @@ function Reports() {
                 <div>
                     <p className="dashboard-eyebrow">WORKSPACE / REPORTS</p>
                     <h1>Generated reports</h1>
-                    <p>Generate a report, review its contents here, then choose whether to download it. Reports remain available here until deleted.</p>
+                    <p>Generate a report from the latest dashboard analysis, review its insights, charts, field profiles, and quality findings, then download it. Reports remain available here until deleted.</p>
                 </div>
                 <Link className="reports-back-link" to="/dashboard">Back to dashboard</Link>
             </div>
@@ -276,13 +383,71 @@ function Reports() {
                                 <div><span>Missing cells</span><strong>{previewData.missing_cells.toLocaleString()}</strong></div>
                                 <div><span>Duplicate rows</span><strong>{previewData.duplicate_rows.toLocaleString()}</strong></div>
                             </div>
+                            <section className="report-preview-dashboard" aria-label="Dashboard report overview">
+                            <div className="report-preview-section-heading">
+                                <h3>Dashboard overview</h3>
+                                <span>{previewData.target?.column
+                                    ? `Outcome: ${previewData.target.column}`
+                                    : previewData.measure_summary?.column
+                                        ? `Measure: ${previewData.measure_summary.column}`
+                                        : "Feature distributions"}</span>
+                            </div>
+                            <p>{previewData.dashboard_summary || "This report follows the latest generated dashboard analysis."}</p>
+                            {previewData.target?.positive_label && <p>
+                                <strong>{previewData.target.positive_label}</strong> outcome rate: {formatReportValue(previewData.target.positive_rate)}%
+                                ({formatReportValue(previewData.target.positive_count)} records).
+                            </p>}
+                            {previewData.measure_summary && <p>
+                                <strong>{previewData.measure_summary.column}</strong>: average {formatReportValue(previewData.measure_summary.mean)},
+                                median {formatReportValue(previewData.measure_summary.median)}.
+                            </p>}
+                            {previewData.insights?.length > 0 && <ul>
+                                {previewData.insights.map((insight, index) => (
+                                    <li key={`${insight.kind}-${index}`}>{insight.text}</li>
+                                ))}
+                            </ul>}
+                            {previewData.dashboard_findings?.length > 0 && <div className="report-preview-actions-list">
+                                <h4>Dashboard findings and suggested actions</h4>
+                                {previewData.dashboard_findings.map((item, index) => (
+                                    <article key={`${item.finding}-${index}`}>
+                                        <div><span>Finding</span><p>{item.finding}</p></div>
+                                        <div><span>Suggested action</span><p>{item.action}</p></div>
+                                    </article>
+                                ))}
+                            </div>}
+                            {previewData.analytical_warnings?.length > 0 && <div className="report-preview-warnings">
+                                {previewData.analytical_warnings.map((warning) => <p key={warning}>{warning}</p>)}
+                            </div>}
+                            </section>
+                            {previewCharts.length > 0 && <section className="report-preview-dashboard-charts" aria-label="Dashboard chart data">
+                            <h3>Dashboard charts and comparisons</h3>
+                            <p>These are the groups and values used by the generated dashboard charts.</p>
+                            <div className="report-preview-chart-list">
+                                {previewCharts.map((chart) => (
+                                    <article className="report-preview-chart-card" key={chart.title}>
+                                        <h4>{chart.title}</h4>
+                                        {chart.description && <p>{chart.description}</p>}
+                                        <div className="report-preview-table-wrap">
+                                            <table className="report-preview-table">
+                                                <thead><tr><th>Group / value</th><th>Records</th><th>{chart.metricLabel}</th></tr></thead>
+                                                <tbody>{chart.rows.map((row, index) => (
+                                                    <tr key={`${row.group}-${index}`}>
+                                                        <td>{row.group}</td><td>{formatReportValue(row.records)}</td><td>{row.metric}</td>
+                                                    </tr>
+                                                ))}</tbody>
+                                            </table>
+                                        </div>
+                                    </article>
+                                ))}
+                            </div>
+                            </section>}
                             <h3>Column analysis</h3>
                             <div className="report-preview-table-wrap"><table className="report-preview-table">
-                                <thead><tr><th>Column</th><th>Type</th><th>Missing</th><th>Unique</th><th>Mean</th><th>Minimum</th><th>Maximum</th><th>Top values</th></tr></thead>
+                            <thead><tr><th>Column</th><th>Type / classification</th><th>Missing</th><th>Missing %</th><th>Unique</th><th>Mean</th><th>Median</th><th>Minimum</th><th>Maximum</th><th>Top values</th></tr></thead>
                                 <tbody>{previewData.columns.map((column) => (
                                     <tr key={column.name}>
-                                        <td>{column.name}</td><td>{column.inferred_type}</td><td>{column.missing_count}</td><td>{column.unique_count}</td>
-                                        <td>{column.statistics?.mean ?? "—"}</td><td>{column.statistics?.minimum ?? "—"}</td><td>{column.statistics?.maximum ?? "—"}</td>
+                                    <td>{column.name}</td><td>{column.classification && column.classification !== column.inferred_type ? `${column.inferred_type} · ${column.classification}` : column.inferred_type}</td><td>{formatReportValue(column.missing_count)}</td><td>{formatReportValue(column.missing_percentage ?? (previewData.row_count ? column.missing_count / previewData.row_count * 100 : 0))}%</td><td>{formatReportValue(column.unique_count)}</td>
+                                    <td>{formatReportValue(column.statistics?.mean)}</td><td>{formatReportValue(column.statistics?.median)}</td><td>{formatReportValue(column.statistics?.minimum)}</td><td>{formatReportValue(column.statistics?.maximum)}</td>
                                         <td>{column.top_values.map((item) => `${item.value} (${item.count})`).join(", ") || "—"}</td>
                                     </tr>
                                 ))}</tbody>
@@ -290,10 +455,10 @@ function Reports() {
                             <h3>Quality findings</h3>
                             {previewData.quality_issues.length ? (
                                 <ul className="report-preview-findings">{previewData.quality_issues.map((issue, index) => (
-                                    <li key={`${issue.issue_type}-${issue.column_name}-${index}`}><strong>{issue.severity}</strong> · {issue.description}</li>
+                                <li key={`${issue.issue_type}-${issue.column_name}-${index}`}><strong>{issue.severity}</strong> · {issue.column_name ? `${issue.column_name} · ` : ""}{issue.affected_rows} affected rows · {issue.description}</li>
                                 ))}</ul>
                             ) : <p>No quality issues were detected.</p>}
-                            <p className="report-preview-note">This is a content preview of the Excel workbook. Download the report to open its formatted worksheets.</p>
+                            <p className="report-preview-note">The Excel workbook includes Dashboard overview, Dashboard chart data, Dashboard findings, Field profiles, and Quality findings worksheets.</p>
                         </div>
                     )}
                 </section>
