@@ -104,6 +104,36 @@ function formatColumnName(name) {
     return String(name || "").replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/\s+/g, " ").trim().replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
+function FindingActionRow({ finding, action }) {
+    return <div className="outcome-finding-action">
+        <div><span>Finding</span><p>{finding}</p></div>
+        <div><span>Suggested action</span><p>{action}</p></div>
+    </div>;
+}
+
+function getManualChartExplanation(chart) {
+    const dimension = formatColumnName(chart.dimension);
+    const measure = chart.measure ? formatColumnName(chart.measure) : null;
+    if (chart.chart_type === "histogram") {
+        return `Each bar counts records in a numeric range of ${measure || dimension}; this shows the distribution of that field.`;
+    }
+    if (chart.chart_type === "scatter") {
+        return `Each point is one record, pairing ${dimension} with ${measure}. A visible pattern is an association in these records, not proof of cause.`;
+    }
+    if (chart.chart_type === "pie" || chart.chart_type === "donut") {
+        return measure
+            ? `Slices compare each ${dimension} group's ${chart.aggregation} ${measure} as a share of the displayed total.`
+            : `Slices show each ${dimension} group's share of the displayed records.`;
+    }
+    if (measure) {
+        return `${formatColumnName(chart.aggregation)} ${measure} is compared across ${dimension} groups${chart.chart_type === "line" || chart.chart_type === "area" ? "; connecting groups shows a pattern, not causation" : ""}.`;
+    }
+    if (chart.chart_type === "line" || chart.chart_type === "area") {
+        return `The ${chart.chart_type} connects record counts for each ${dimension} value; the groups are categories, not a time sequence.`;
+    }
+    return `Each bar counts records for a ${dimension} value; compare the group sizes shown.`;
+}
+
 const CHART_COLORS = ["#2878b5", "#32a27a", "#e39b3d", "#8d6ac8", "#d56f68", "#4a9da7"];
 const MIN_SEGMENT_SAMPLE_SIZE = 30;
 
@@ -193,7 +223,7 @@ function HistogramChart({ column }) {
     ) : <p className="dataset-chart-empty">No numeric distribution is available for this column.</p>;
 }
 
-function DataQualitySummary({ results, issues }) {
+function DataQualitySummary({ results, issues, datasetId }) {
     const missingCells = Number(results.missing_cells || 0);
     const duplicateRows = Number(results.duplicate_rows || 0);
     const hasFindings = missingCells > 0 || duplicateRows > 0 || issues.length > 0;
@@ -221,7 +251,7 @@ function DataQualitySummary({ results, issues }) {
                         : "No missing values, duplicate rows, or quality findings were detected."}
                 </p>
             )}
-            <Link to="/quality" className="panel-link">Review quality checks</Link>
+            <Link to={datasetId ? `/quality?dataset=${encodeURIComponent(datasetId)}` : "/quality"} className="panel-link">Review quality checks</Link>
         </div>
     );
 }
@@ -341,6 +371,42 @@ function MeasureSegmentChart({ chart, chartType }) {
                     <small>{formatValue(point.count)}{point.count < MIN_SEGMENT_SAMPLE_SIZE ? " · small sample" : ""}</small>
                 </div>;
             })}
+        </div>
+    );
+}
+
+function ClassFeatureChart({ chart }) {
+    const classes = chart.classes || [];
+    return (
+        <div className="class-feature-chart" role="img" aria-label={`${chart.target_column} class distribution by ${chart.dimension}`}>
+            <div className="class-feature-rows">
+                {chart.points.map((point) => (
+                    <div className="class-feature-row" key={point.label}>
+                        <span className="class-feature-label" title={point.label}>{point.label}</span>
+                        <span className="class-feature-track">
+                            {classes.map((classLabel, index) => {
+                                const count = Number(point.class_counts?.[classLabel] || 0);
+                                if (!count) return null;
+                                return <span
+                                    key={classLabel}
+                                    title={`${classLabel}: ${formatValue(count)} records`}
+                                    style={{
+                                        width: `${count / Math.max(1, point.count) * 100}%`,
+                                        backgroundColor: CHART_COLORS[index % CHART_COLORS.length],
+                                    }}
+                                />;
+                            })}
+                        </span>
+                        <strong>{formatValue(point.count)}</strong>
+                    </div>
+                ))}
+            </div>
+            <ul className="class-feature-legend">
+                {classes.map((classLabel, index) => <li key={classLabel}>
+                    <span style={{ backgroundColor: CHART_COLORS[index % CHART_COLORS.length] }} />
+                    {classLabel}
+                </li>)}
+            </ul>
         </div>
     );
 }
@@ -528,7 +594,6 @@ function FolderDashboard({ datasetIds, location }) {
                 <Link className="workspace-nav-link active" to="/dashboard" aria-current="page">Dashboard</Link>
                 <Link className="workspace-nav-link" to="/upload">Upload data</Link>
                 <Link className="workspace-nav-link" to="/reports">Reports</Link>
-                <Link className="workspace-nav-link" to="/datasets">Data catalogue</Link>
                 <Link className="workspace-nav-link" to="/quality">Quality checks</Link>
                 <Link className="workspace-nav-link" to="/settings">Settings</Link>
             </aside>
@@ -969,10 +1034,17 @@ function SingleDatasetDashboard() {
         : null;
     const targetSummary = analysis?.results?.target || null;
     const segmentCharts = analysis?.results?.segment_charts || [];
+    const classFeatureCharts = analysis?.results?.class_feature_charts || [];
     const measureSummary = analysis?.results?.measure_summary || null;
     const measureSummaryColumn = analysisColumns.find((column) => column.name === measureSummary?.column);
     const measureSegmentCharts = analysis?.results?.measure_segment_charts || [];
     const featureDistributionCharts = analysis?.results?.feature_distribution_charts || [];
+    const numericFeatureColumns = analysisColumns.filter(
+        (column) => column.inferred_type === "numeric"
+            && isChartFriendlyNumeric(column)
+            && column.histogram?.length,
+    );
+    const numericFeatureProfiles = targetSummary ? [] : numericFeatureColumns.slice(0, 8);
     const availableSegmentCharts = (targetSummary ? segmentCharts : measureSegmentCharts)
         .filter((chart) => chart.points?.length);
     const segmentExplorerChart = availableSegmentCharts.find(
@@ -1004,6 +1076,37 @@ function SingleDatasetDashboard() {
     const lowestMeasureSegment = comparableMeasureSegments.find(
         (point) => point.dimension !== highestMeasureSegment?.dimension || point.label !== highestMeasureSegment?.label,
     );
+    const highestFeatureCategory = featureDistributionCharts
+        .flatMap((chart) => chart.points.slice(0, 1).map((point) => ({
+            ...point,
+            dimensionTitle: chart.title,
+        })))
+        .sort((first, second) => second.count - first.count)[0];
+    const highestNumericRange = numericFeatureProfiles
+        .flatMap((column) => (column.histogram || []).map((bin) => ({
+            ...bin,
+            dimensionTitle: column.name,
+        })))
+        .sort((first, second) => second.count - first.count)[0];
+    const numericFeatureCount = analysisColumns.filter(
+        (column) => column.inferred_type === "numeric" && column.classification !== "identifier",
+    ).length;
+    const categoricalFeatureCount = analysisColumns.filter(
+        (column) => ["categorical", "boolean"].includes(column.inferred_type) && column.classification !== "identifier",
+    ).length;
+    const targetClassEntries = Object.entries(targetSummary?.class_counts || {});
+    const dominantTargetClass = targetClassEntries.sort((first, second) => second[1] - first[1])[0];
+    const targetDistributionChart = targetSummary && !targetSummary.positive_label ? {
+        dimension: targetSummary.column,
+        title: `${formatColumnName(targetSummary.column)} distribution`,
+        target_column: targetSummary.column,
+        classes: targetClassEntries.map(([label]) => label),
+        points: targetClassEntries.map(([label, count]) => ({
+            label,
+            count,
+            class_counts: { [label]: count },
+        })),
+    } : null;
     const selectedMetrics = analysis ? [
         {
             label: detectedMeasure ? `${formatColumnName(detectedMeasure.name)} total` : "Records analyzed",
@@ -1252,7 +1355,6 @@ function SingleDatasetDashboard() {
                 <Link className="workspace-nav-link active" to="/dashboard" aria-current="page">Dashboard</Link>
                 <Link className="workspace-nav-link" to="/upload">Upload data</Link>
                 <Link className="workspace-nav-link" to="/reports">Reports</Link>
-                <Link className="workspace-nav-link" to="/datasets">Data catalogue</Link>
                 <Link className="workspace-nav-link" to="/quality">Quality checks</Link>
                 <div className="workspace-download-menu">
                     <button className="workspace-nav-link" type="button" aria-expanded={isDownloadOpen} onClick={() => setIsDownloadOpen((open) => !open)}>Downloads</button>
@@ -1358,16 +1460,19 @@ function SingleDatasetDashboard() {
                             <label>Chart type<select value={manualChartConfig.chart_type} onChange={(event) => setManualChartConfig((current) => ({ ...current, chart_type: event.target.value }))}><option value="bar">Bar</option><option value="line">Line</option><option value="area">Area</option><option value="pie">Pie</option><option value="donut">Donut</option><option value="scatter">Scatter</option><option value="histogram">Histogram</option></select></label>
                         </div>
                         <div className="dashboard-filter-actions"><button className="workspace-secondary-button" type="button" onClick={createManualChart} disabled={!manualChartDimension || isCreatingChart}>{isCreatingChart ? "Creating…" : "Create chart"}</button>{manualChartMessage && <span role="alert">{manualChartMessage}</span>}</div>
-                        {manualChart && <ManualChartPreview chart={manualChart} />}
+                        {manualChart && <>
+                            <ManualChartPreview chart={manualChart} />
+                            <p className="outcome-chart-explanation">{getManualChartExplanation(manualChart)}</p>
+                        </>}
                     </article>
                 </div>}
 
-                {analysis && targetSummary && <section className="outcome-dashboard" aria-label="Outcome dashboard">
+                {analysis && targetSummary?.positive_label && <section className="outcome-dashboard" aria-label="Outcome dashboard">
                     <div className="outcome-header"><p className="dashboard-eyebrow">GENERATED ANALYTICAL DASHBOARD</p><h2>{formatColumnName(targetSummary.column)} outcome dashboard</h2><p>Explore the overall outcome and how it varies across groups in this dataset.</p></div>
                     <div className="outcome-overview-grid">
                         <article className="outcome-rate-card">
                             <OutcomeRateGauge rate={targetSummary.positive_rate} label={targetSummary.positive_label} />
-                            <div className="outcome-rate-copy"><h3>Overall {formatColumnName(targetSummary.column)} rate</h3><p>{formatValue(targetSummary.positive_count)} of {formatValue(analysis.results.row_count)} records are marked <strong>{targetSummary.positive_label}</strong>.</p></div>
+                            <div className="outcome-rate-copy"><h3>Overall {formatColumnName(targetSummary.column)} rate</h3><p>{formatValue(targetSummary.positive_count)} of {formatValue(targetSummary.labeled_count ?? analysis.results.row_count)} labeled records are marked <strong>{targetSummary.positive_label}</strong>.</p></div>
                             <div className="outcome-class-counts" aria-label="Outcome counts">
                                 {Object.entries(targetSummary.class_counts || {}).map(([label, count]) => (
                                     <div key={label} className={label.toLowerCase() === targetSummary.positive_label.toLowerCase() ? "outcome-class-positive" : ""}>
@@ -1378,8 +1483,8 @@ function SingleDatasetDashboard() {
                         </article>
                         <div className="outcome-kpi-grid">
                             <article><span>Records analyzed</span><strong>{formatValue(analysis.results.row_count)}</strong><small>In the current selection</small></article>
-                            <article><span>Average {analysis.results.supporting_metrics?.average?.column ? formatColumnName(analysis.results.supporting_metrics.average.column) : "value"}</span><strong>{analysis.results.supporting_metrics?.average?.value !== undefined ? formatValue(analysis.results.supporting_metrics.average.value) : "—"}</strong><small>{analysis.results.supporting_metrics?.average?.column || "No suitable field detected"}</small></article>
-                            <article><span>Median {analysis.results.supporting_metrics?.median?.column ? formatColumnName(analysis.results.supporting_metrics.median.column) : "value"}</span><strong>{analysis.results.supporting_metrics?.median?.value !== undefined ? formatValue(analysis.results.supporting_metrics.median.value) : "—"}</strong><small>{analysis.results.supporting_metrics?.median?.column || "No suitable field detected"}</small></article>
+                            <article><span>Features analyzed</span><strong>{formatValue(analysis.results.column_count - 1)}</strong><small>Excluding {formatColumnName(targetSummary.column)}</small></article>
+                            <article><span>Feature comparisons</span><strong>{formatValue(segmentCharts.length)}</strong><small>Observed across available groups</small></article>
                             <article><span>Data completeness</span><strong>{analysisQualityScore === null ? "—" : `${analysisQualityScore}%`}</strong><small>{formatValue(analysis.results.missing_cells)} missing cells · {formatValue(analysis.results.duplicate_rows)} duplicates</small></article>
                         </div>
                     </div>
@@ -1392,8 +1497,9 @@ function SingleDatasetDashboard() {
                             <strong>{point.rate}%</strong>
                             <small>{formatValue(point.count)}{point.count < MIN_SEGMENT_SAMPLE_SIZE ? " · small sample" : ""}</small>
                         </div>)}</div>
+                        <p className="outcome-chart-explanation">Each bar shows the share of records marked {targetSummary.positive_label} within that {formatColumnName(chart.dimension)} group. The number beside it is the group size; compare groups within this chart, not across unrelated datasets.</p>
                     </article>)}</div>
-                    <div className="outcome-detail-grid">
+                    <div className="outcome-detail-grid outcome-explorer-grid">
                         <article className="outcome-detail-card">
                             <div className="outcome-section-heading"><div><h3>Segment explorer</h3><p>Compare one group with the dataset-wide outcome rate.</p></div></div>
                             {segmentExplorerChart && segmentExplorerPoint ? <>
@@ -1419,49 +1525,102 @@ function SingleDatasetDashboard() {
                             </> : <p className="outcome-muted-note">No suitable groups were found for a segment comparison.</p>}
                             <p className="outcome-caveat">Group patterns describe these records; they do not predict individuals or prove cause.</p>
                         </article>
+                    </div>
+                    <div className="outcome-detail-grid outcome-closing-grid">
                         <article className="outcome-detail-card">
-                            <div className="outcome-section-heading"><div><h3>Findings to review</h3><p>Highlights use groups with at least {MIN_SEGMENT_SAMPLE_SIZE} records.</p></div></div>
+                            <div className="outcome-section-heading"><div><h3>Findings and suggested actions</h3><p>Patterns are descriptive; review context and sample sizes before deciding what to do.</p></div></div>
                             <div className="outcome-findings-list">
-                                {highestSegment ? <div><span>Highest observed rate</span><p><strong>{highestSegment.label}</strong> in {formatColumnName(highestSegment.dimensionTitle)}: {highestSegment.rate}% across {formatValue(highestSegment.count)} records.</p><small>Review the pattern against the source data and relevant context before taking action.</small></div> : <p>No segment meets the minimum group size for a reliable comparison.</p>}
-                                {lowestSegment && <div><span>Lowest observed rate</span><p><strong>{lowestSegment.label}</strong> in {formatColumnName(lowestSegment.dimensionTitle)}: {lowestSegment.rate}% across {formatValue(lowestSegment.count)} records.</p><small>Check group size and data quality; a lower rate does not establish a protective cause.</small></div>}
-                                {analysis.results.missing_cells > 0 && <div><span>Data limitation</span><p>{formatValue(analysis.results.missing_cells)} cells are missing and may affect group comparisons.</p><small>Review missingness before interpreting differences.</small></div>}
+                                {highestSegment ? <FindingActionRow
+                                    key="highest-outcome"
+                                    finding={<><strong>{highestSegment.label}</strong> in {formatColumnName(highestSegment.dimensionTitle)} has the highest observed {targetSummary.positive_label} rate: {highestSegment.rate}% across {formatValue(highestSegment.count)} records.</>}
+                                    action="Check the group size, data quality, and collection context. If this pattern matters, discuss appropriate follow-up with the relevant subject-matter team."
+                                /> : <FindingActionRow
+                                    key="no-comparable-outcome"
+                                    finding={`No segment comparison has at least ${MIN_SEGMENT_SAMPLE_SIZE} records to support a stable rate comparison.`}
+                                    action="Review group definitions or gather more records before comparing outcome rates."
+                                />}
+                                {lowestSegment && <FindingActionRow
+                                    key="lowest-outcome"
+                                    finding={<><strong>{lowestSegment.label}</strong> in {formatColumnName(lowestSegment.dimensionTitle)} has the lowest observed rate: {lowestSegment.rate}% across {formatValue(lowestSegment.count)} records.</>}
+                                    action="Compare its sample and collection conditions with other groups; a lower rate does not establish a protective cause."
+                                />}
+                                {analysis.results.missing_cells > 0 && <FindingActionRow
+                                    key="missing-outcome-data"
+                                    finding={`${formatValue(analysis.results.missing_cells)} cells are missing and may affect the comparisons.`}
+                                    action="Review which fields and groups contain missing values before interpreting differences."
+                                />}
                             </div>
                         </article>
+                        <aside className="outcome-about-data">
+                            <h3>About this data</h3>
+                            <ul>
+                                <li>{formatValue(analysis.results.row_count)} records across {formatValue(analysis.results.column_count)} fields; {formatValue(analysis.results.missing_cells)} missing cells and {formatValue(analysis.results.duplicate_rows)} duplicate rows.</li>
+                                <li>The outcome is the recorded value of <strong>{formatColumnName(targetSummary.column)}</strong>; the charts compare its observed rate with one feature at a time.</li>
+                                <li>These are descriptive patterns, not proof of cause, individual predictions, or a diagnosis. Confirm definitions and collection context against the source data.</li>
+                            </ul>
+                        </aside>
                     </div>
-                    <aside className="outcome-about-data">
-                        <h3>About this data</h3>
-                        <p>{formatValue(analysis.results.row_count)} records across {formatValue(analysis.results.column_count)} fields, with {formatValue(analysis.results.missing_cells)} missing cells and {formatValue(analysis.results.duplicate_rows)} duplicate rows.</p>
-                        <p>The outcome is the recorded value of <strong>{formatColumnName(targetSummary.column)}</strong>. Results are descriptive group summaries, not causal conclusions or individual predictions.</p>
-                    </aside>
                 </section>}
 
-                {analysis ? (targetSummary ? null : (
+                {analysis && (!targetSummary || !targetSummary.positive_label) ? (
                     <section className="outcome-dashboard generic-data-dashboard" aria-label="Dataset overview dashboard">
                         <div className="outcome-header"><p className="dashboard-eyebrow">GENERATED ANALYTICAL DASHBOARD</p><h2>{dataset?.name || "Dataset"} dashboard</h2><p>Explore patterns, summaries, and data quality in this dataset.</p></div>
                         <div className="outcome-overview-grid">
                             <article className="outcome-rate-card generic-data-summary">
                                 <div className="generic-record-total">
-                                    <strong>{formatValue(measureSummary ? measureSummary.mean : analysis.results.row_count)}</strong>
-                                    <span>{measureSummary ? `Average ${formatColumnName(measureSummary.column)}` : "records"}</span>
+                                    <strong>{formatValue(targetSummary ? targetSummary.class_count : analysis.results.row_count)}</strong>
+                                    <span>{targetSummary ? `Classes in ${formatColumnName(targetSummary.column)}` : "Records analyzed"}</span>
                                 </div>
                                 <div className="outcome-rate-copy">
-                                    <h3>{measureSummary ? `${formatColumnName(measureSummary.column)} summary` : "Dataset snapshot"}</h3>
-                                    <p>{measureSummary
-                                        ? `${formatColumnName(measureSummary.column)} averages ${formatValue(measureSummary.mean)} across ${formatValue(measureSummary.count)} valid records, ranging from ${formatValue(measureSummary.minimum)} to ${formatValue(measureSummary.maximum)}.`
-                                        : `${formatValue(analysis.results.column_count)} fields analyzed. Feature cards show the record counts for available field values.`}</p>
+                                    <h3>{targetSummary
+                                        ? `${formatColumnName(targetSummary.column)} class overview`
+                                        : "Dataset feature overview"}</h3>
+                                    <p>{targetSummary
+                                        ? `${formatValue(analysis.results.row_count)} records are grouped into ${targetSummary.class_count} observed ${formatColumnName(targetSummary.column)} classes. Charts below show how those classes are distributed across dataset features.`
+                                        : `${formatValue(analysis.results.column_count)} fields analyzed. The charts below show value counts for categorical features and record distributions across numeric ranges.`}</p>
                                 </div>
                                 <div className="outcome-class-counts" aria-label="Field types">
-                                    <div><strong>{formatValue(measureSummary ? measureSummary.count : analysis.results.row_count)}</strong><span>{measureSummary ? "Valid measure values" : "Records analyzed"}</span></div>
+                                    <div><strong>{formatValue(analysis.results.row_count)}</strong><span>Records analyzed</span></div>
                                     <div><strong>{analysisColumns.length}</strong><span>Features analyzed</span></div>
                                 </div>
                             </article>
                             <div className="outcome-kpi-grid">
                                 <article><span>Records analyzed</span><strong>{formatValue(analysis.results.row_count)}</strong><small>In the current selection</small></article>
-                                <article><span>{measureSummary ? `Median ${formatColumnName(measureSummary.column)}` : "Features analyzed"}</span><strong>{measureSummary ? formatValue(measureSummary.median) : formatValue(analysis.results.column_count)}</strong><small>{measureSummary ? measureSummary.column : "Fields in this dataset"}</small></article>
+                                <article><span>Feature charts</span><strong>{formatValue(targetSummary
+                                    ? classFeatureCharts.length + 1
+                                    : featureDistributionCharts.length + numericFeatureProfiles.length + measureSegmentCharts.length)}</strong><small>Available for the selected dataset</small></article>
                                 <article><span>Data completeness</span><strong>{analysisQualityScore === null ? "—" : `${analysisQualityScore}%`}</strong><small>{formatValue(analysis.results.missing_cells)} missing cells · {formatValue(analysis.results.duplicate_rows)} duplicates</small></article>
                                 <article><span>Quality findings</span><strong>{formatValue(qualityIssues.length)}</strong><small>{qualityIssues.length ? "Review detected findings" : "No findings to review"}</small></article>
                             </div>
                         </div>
+                        {targetDistributionChart && <article className="outcome-segment-card class-distribution-card">
+                            <div className="outcome-segment-heading">
+                                <div><h3>{targetDistributionChart.title}</h3><p>Records in each observed target class</p></div>
+                                <span className="outcome-segment-benchmark">Target feature <strong>{formatColumnName(targetSummary.column)}</strong></span>
+                            </div>
+                            <ClassFeatureChart chart={targetDistributionChart} />
+                            <p className="outcome-chart-explanation">Each bar shows the count for a class in {formatColumnName(targetSummary.column)}. This identifies the dataset's outcome categories and how common they are; it is not a prediction of future attacks.</p>
+                        </article>}
+                        {classFeatureCharts.length > 0 && <div className="outcome-segment-grid class-feature-grid">{classFeatureCharts.map((chart) => (
+                            <article className="outcome-segment-card" key={chart.dimension}>
+                                <div className="outcome-segment-heading">
+                                    <div><h3>{chart.title}</h3><p>{chart.subtitle}</p></div>
+                                    <span className="outcome-segment-benchmark">Grouped by <strong>{chart.dimension_type === "numeric_range" ? "value range" : "feature value"}</strong></span>
+                                </div>
+                                <ClassFeatureChart chart={chart} />
+                                <p className="outcome-chart-explanation">Each bar is a {formatColumnName(chart.dimension)} group. Its colored sections show how records in that group split across {formatColumnName(targetSummary.column)} classes; the number at the end is the group size. This is an observed association, not proof that the feature causes a class.</p>
+                            </article>
+                        ))}</div>}
+                        {numericFeatureProfiles.length > 0 && <div className="outcome-segment-grid generic-measure-segment-grid">{numericFeatureProfiles.map((column) => (
+                            <article className="outcome-segment-card" key={column.name}>
+                                <div className="outcome-segment-heading">
+                                    <div><h3>{formatColumnName(column.name)} distribution</h3><p>Record frequency across observed value ranges</p></div>
+                                    <span className="outcome-segment-benchmark">Feature <strong>{formatColumnName(column.name)}</strong></span>
+                                </div>
+                                <HistogramChart column={column} />
+                                <p className="outcome-chart-explanation">Each interval groups values of {formatColumnName(column.name)}; a taller bar means more records fall in that range. This describes this feature's distribution, not a relationship with another field.</p>
+                            </article>
+                        ))}</div>}
                         {measureSegmentCharts.length > 0 && <div className="outcome-segment-grid generic-measure-segment-grid">{measureSegmentCharts.map((chart) => {
                             const chartKey = `${dataset?.id || datasetFilter}:${chart.dimension}`;
                             const chartType = featureChartTypes[chartKey] || "bar";
@@ -1480,6 +1639,11 @@ function SingleDatasetDashboard() {
                                     </div>
                                 </div>
                                 <MeasureSegmentChart chart={chart} chartType={chartType} />
+                                <p className="outcome-chart-explanation">{chart.dimension_type === "numeric_range"
+                                    ? chartType === "line"
+                                        ? `Each point is the average ${formatColumnName(chart.measure_column)} in an ordered ${formatColumnName(chart.dimension)} range. The line connects ranges to show a pattern; it does not connect individual records.`
+                                        : `Each ${chartType === "column" ? "column" : "bar"} compares the average ${formatColumnName(chart.measure_column)} across ordered ${formatColumnName(chart.dimension)} ranges. Values and group sizes are shown for comparison.`
+                                    : `Each ${chartType === "column" ? "column" : "bar"} compares the average ${formatColumnName(chart.measure_column)} for a ${formatColumnName(chart.dimension)} group. Values are descriptive group averages, not evidence that the feature causes the difference.`}</p>
                             </article>;
                         })}</div>}
                         {featureDistributionCharts.length > 0 && <div className="outcome-segment-grid generic-measure-segment-grid">{featureDistributionCharts.map((chart) => {
@@ -1505,21 +1669,25 @@ function SingleDatasetDashboard() {
                                     </div>
                                 </div>
                                 <DistributionChart column={chartColumn} chartType={chartType} />
+                                <p className="outcome-chart-explanation">{chartType === "pie" || chartType === "donut"
+                                    ? "Slices show each displayed value's share of the displayed categories."
+                                    : `Each ${chartType === "column" ? "column height" : "bar length"} shows the number of records for a value in ${formatColumnName(chart.dimension)}.`} The chart shows up to eight frequent values and groups the rest as “Other values.” This describes one feature and does not compare it with other features.</p>
                             </article>;
                         })}</div>}
                         {measureSummary && measureSegmentCharts.length === 0 && measureSummaryColumn && <div className="outcome-segment-grid">
                             <article className="outcome-segment-card">
                                 <div className="outcome-segment-heading"><div><h3>{formatColumnName(measureSummary.column)} distribution</h3><p>Record frequency across this feature's value ranges.</p></div></div>
                                 <HistogramChart column={measureSummaryColumn} />
+                                <p className="outcome-chart-explanation">Each interval groups numeric values into a range; its bar shows how many records fall there. This describes the spread of {formatColumnName(measureSummary.column)}, not how it relates to another feature.</p>
                             </article>
                         </div>}
-                        {!measureSummary && featureDistributionCharts.length === 0 && <div className="outcome-detail-grid">
+                        {!measureSummary && !targetDistributionChart && featureDistributionCharts.length === 0 && numericFeatureProfiles.length === 0 && classFeatureCharts.length === 0 && measureSegmentCharts.length === 0 && <div className="outcome-detail-grid">
                             <article className="outcome-detail-card">
                                 <div className="outcome-section-heading"><div><h3>No groupable features found</h3><p>This dataset has no suitable measure or low-cardinality field groups to compare.</p></div></div>
                                 <p className="outcome-muted-note">Use the filters or Build a chart controls above to explore specific columns.</p>
                             </article>
                         </div>}
-                        {measureSummary && measureSegmentCharts.length > 0 && <div className="outcome-detail-grid">
+                        {measureSummary && measureSegmentCharts.length > 0 && <div className="outcome-detail-grid outcome-explorer-grid">
                             <article className="outcome-detail-card">
                                 <div className="outcome-section-heading"><div><h3>Segment explorer</h3><p>Compare a group's average with the dataset-wide average.</p></div></div>
                                 {segmentExplorerChart && segmentExplorerPoint ? <>
@@ -1545,20 +1713,7 @@ function SingleDatasetDashboard() {
                                 </> : <p className="outcome-muted-note">No suitable groups were found for a segment comparison.</p>}
                                 <p className="outcome-caveat">These are descriptive group averages; they do not establish cause or predict individual values.</p>
                             </article>
-                            <article className="outcome-detail-card">
-                                <div className="outcome-section-heading"><div><h3>Findings to review</h3><p>Descriptive differences in {formatColumnName(measureSummary.column)}.</p></div></div>
-                                <div className="outcome-findings-list">
-                                    {highestMeasureSegment && <div><span>Highest group average</span><p><strong>{highestMeasureSegment.label}</strong> in {formatColumnName(highestMeasureSegment.dimensionTitle)}: {formatValue(highestMeasureSegment.value)} across {formatValue(highestMeasureSegment.count)} records.</p><small>Check group size and data quality before interpreting the difference.</small></div>}
-                                    {lowestMeasureSegment && <div><span>Lowest group average</span><p><strong>{lowestMeasureSegment.label}</strong> in {formatColumnName(lowestMeasureSegment.dimensionTitle)}: {formatValue(lowestMeasureSegment.value)} across {formatValue(lowestMeasureSegment.count)} records.</p><small>Group averages are descriptive and do not imply a cause.</small></div>}
-                                    {analysis.results.missing_cells > 0 && <div><span>Data limitation</span><p>{formatValue(analysis.results.missing_cells)} cells are missing and may affect group comparisons.</p><small>Review missingness before interpreting differences.</small></div>}
-                                </div>
-                            </article>
                         </div>}
-                        <aside className="outcome-about-data">
-                            <h3>About this data</h3>
-                            <p>{formatValue(analysis.results.row_count)} records across {formatValue(analysis.results.column_count)} fields, with {formatValue(analysis.results.missing_cells)} missing cells and {formatValue(analysis.results.duplicate_rows)} duplicate rows.</p>
-                            {measureSummary && <p>Group comparisons show the average recorded value of <strong>{formatColumnName(measureSummary.column)}</strong>. Results are descriptive, not causal conclusions or individual predictions.</p>}
-                        </aside>
                     {analysisView === "summary" && <div className="workspace-content-grid dataset-dashboard-grid">
                         {trend.length > 0 && <article className="dashboard-panel dataset-chart-panel dashboard-trend-panel">
                             <div className="panel-heading"><div><h2>{formatColumnName(trendMeasureColumn)} over time</h2><p>{formatColumnName(trendDateColumn)} trend with clickable period drill-down.</p></div><div className="dataset-chart-heading-controls"><label className="dataset-chart-select">Chart style<select aria-label="Trend chart style" value={trendChartType} onChange={(event) => setTrendChartType(event.target.value)}><option value="bar">Bars</option><option value="area">Area</option></select></label><label className="dataset-chart-select">Range<select aria-label="Trend range" value={trendRange} onChange={(event) => setTrendRange(event.target.value)}><option value="all">All periods</option><option value="6">Last 6</option><option value="3">Last 3</option></select></label></div></div>
@@ -1587,6 +1742,7 @@ function SingleDatasetDashboard() {
                             {selectedDistributionColumn
                                 ? <DistributionChart column={selectedDistributionColumn} chartType={layoutDraft?.distribution_chart || "bar"} />
                                 : <p className="dataset-chart-empty">No categorical columns were detected. Use the numeric profile to explore your values.</p>}
+                            {selectedDistributionColumn && <p className="outcome-chart-explanation">This chart counts each value in {formatColumnName(selectedDistributionColumn.name)}. A pie or donut shows shares of the displayed values; it does not compare this feature with another field.</p>}
                         </article>}
                         {(analysisView === "overview" || analysisView === "activity") && visibleWidgets.has("numeric-profile") && <article className="dashboard-panel dataset-chart-panel">
                             <div className="panel-heading">
@@ -1596,6 +1752,7 @@ function SingleDatasetDashboard() {
                             {selectedNumericColumn
                                 ? <NumericProfileChart column={selectedNumericColumn} />
                                 : <p className="dataset-chart-empty">No numeric columns were detected in this dataset.</p>}
+                            {selectedNumericColumn && <p className="outcome-chart-explanation">Minimum and maximum show the range; mean and median summarize the center. A difference between mean and median can indicate a skewed distribution.</p>}
                         </article>}
                         {(analysisView === "overview" || analysisView === "activity") && visibleWidgets.has("numeric-profile") && <article className="dashboard-panel dataset-chart-panel">
                             <div className="panel-heading">
@@ -1605,6 +1762,7 @@ function SingleDatasetDashboard() {
                             {selectedNumericColumn
                                 ? <HistogramChart column={selectedNumericColumn} />
                                 : <p className="dataset-chart-empty">A histogram appears when the dataset contains a numeric column.</p>}
+                            {selectedNumericColumn && <p className="outcome-chart-explanation">Each interval groups numeric values; taller bars mean more records fall in that range. The histogram describes one field's distribution.</p>}
                         </article>}
                         {(analysisView === "overview" || analysisView === "summary") && visibleWidgets.has("missing-values") && <article className="dashboard-panel dataset-chart-panel">
                                 <div className="panel-heading"><div><h2>Data completeness</h2><p>Fields that need the most attention</p></div></div>
@@ -1619,6 +1777,7 @@ function SingleDatasetDashboard() {
                                     ))}
                                 </div>
                             ) : <p className="dataset-chart-empty">Great quality: no missing values were detected.</p>}
+                            {missingColumns.length > 0 && <p className="outcome-chart-explanation">Bar length compares missing-cell counts by field. It helps identify where data is incomplete; it does not describe the values of those records.</p>}
                         </article>}
                         {(analysisView === "overview" || analysisView === "summary") && visibleWidgets.has("column-overview") && <article className="dashboard-panel dataset-chart-panel">
                                 <div className="panel-heading"><div><h2>Dataset fields</h2><p>Detected types, distinct values, and completeness</p></div></div>
@@ -1631,7 +1790,7 @@ function SingleDatasetDashboard() {
                         </article>}
                         {(analysisView === "overview" || analysisView === "summary") && visibleWidgets.has("data-quality") && <article className="dashboard-panel dataset-chart-panel dataset-quality-panel">
                             <div className="panel-heading"><div><h2>Data quality checks</h2><p>Review missing data, duplicate rows, and detected findings.</p></div></div>
-                            <DataQualitySummary results={analysis.results} issues={qualityIssues} />
+                            <DataQualitySummary results={analysis.results} issues={qualityIssues} datasetId={dataset?.id} />
                         </article>}
                         {(analysisView === "overview" || analysisView === "summary") && <article className="dashboard-panel dataset-chart-panel">
                             <div className="panel-heading"><div><h2>Recommended analysis</h2><p>Charts selected from the detected data types and available fields.</p></div></div>
@@ -1656,8 +1815,62 @@ function SingleDatasetDashboard() {
                             </ul>
                         </article>}
                     </div>}
+                    <div className="outcome-detail-grid outcome-closing-grid">
+                        <article className="outcome-detail-card">
+                            <div className="outcome-section-heading"><div><h3>Findings and suggested actions</h3><p>Use these observations as prompts to investigate, not as proof of cause.</p></div></div>
+                            <div className="outcome-findings-list">
+                                {highestMeasureSegment ? <>
+                                    <FindingActionRow
+                                        key="highest-measure"
+                                        finding={<><strong>{highestMeasureSegment.label}</strong> in {formatColumnName(highestMeasureSegment.dimensionTitle)} has the highest average {formatColumnName(measureSummary.column)}: {formatValue(highestMeasureSegment.value)} across {formatValue(highestMeasureSegment.count)} records.</>}
+                                        action="Check the group size, metric definition, and units; compare the source records before drawing conclusions."
+                                    />
+                                    {lowestMeasureSegment && <FindingActionRow
+                                        key="lowest-measure"
+                                        finding={<><strong>{lowestMeasureSegment.label}</strong> in {formatColumnName(lowestMeasureSegment.dimensionTitle)} has the lowest average: {formatValue(lowestMeasureSegment.value)} across {formatValue(lowestMeasureSegment.count)} records.</>}
+                                        action="Review whether the difference is meaningful for your use case; this comparison does not show what caused it."
+                                    />}
+                                </> : targetSummary && dominantTargetClass ? <FindingActionRow
+                                    key="most-common-target-class"
+                                    finding={<><strong>{dominantTargetClass[0]}</strong> is the most frequent {formatColumnName(targetSummary.column)} class, with {formatValue(dominantTargetClass[1])} of {formatValue(targetSummary.labeled_count ?? analysis.results.row_count)} labeled records ({(dominantTargetClass[1] / Math.max(1, targetSummary.labeled_count ?? analysis.results.row_count) * 100).toFixed(1)}%).</>}
+                                    action={classFeatureCharts.length
+                                        ? "Compare the class mix across feature groups below to identify where the observed distribution differs; investigate the source data before acting."
+                                        : "Review the class distribution and dataset documentation; no suitable feature-group comparisons were available."}
+                                /> : highestFeatureCategory ? <FindingActionRow
+                                    key="most-common-category"
+                                    finding={<><strong>{highestFeatureCategory.label}</strong> is the most frequent displayed value in {formatColumnName(highestFeatureCategory.dimensionTitle)} ({formatValue(highestFeatureCategory.count)} records).</>}
+                                    action="Check whether this distribution matches expectations and review other features separately; these charts do not establish relationships between them."
+                                /> : highestNumericRange ? <FindingActionRow
+                                    key="most-common-numeric-range"
+                                    finding={<><strong>{highestNumericRange.start}–{highestNumericRange.end}</strong> is the most populated displayed range in {formatColumnName(highestNumericRange.dimensionTitle)} ({formatValue(highestNumericRange.count)} records).</>}
+                                    action="Review the histogram and units to understand where values concentrate; this single-feature pattern does not explain why it occurs."
+                                /> : <FindingActionRow
+                                    key="no-grouped-findings"
+                                    finding="There were not enough suitable feature values to produce an automatic group comparison."
+                                    action="Use Dashboard filters or Build a chart to explore a specific field, and verify its definition before interpreting it."
+                                />}
+                                {(analysis.results.missing_cells > 0 || analysis.results.duplicate_rows > 0) && <FindingActionRow
+                                    key="data-quality"
+                                    finding={`${formatValue(analysis.results.missing_cells)} missing cells and ${formatValue(analysis.results.duplicate_rows)} duplicate rows were detected.`}
+                                    action="Review affected fields and duplicate records before relying on group averages or counts."
+                                />}
+                            </div>
+                            <p className="outcome-caveat">These are patterns in the uploaded records. They do not prove that one feature causes another or predict individual values.</p>
+                        </article>
+                        <aside className="outcome-about-data">
+                            <h3>About this data</h3>
+                            <ul>
+                                <li>{formatValue(analysis.results.row_count)} records across {formatValue(analysis.results.column_count)} fields ({numericFeatureCount} numeric and {categoricalFeatureCount} categorical/boolean features).</li>
+                                <li>{formatValue(analysis.results.missing_cells)} missing cells and {formatValue(analysis.results.duplicate_rows)} duplicate rows were found.</li>
+                                {measureSummary && <li>Group charts compare the average recorded value of <strong>{formatColumnName(measureSummary.column)}</strong> across one feature at a time.</li>}
+                                {targetSummary && <li>Class charts compare observed <strong>{formatColumnName(targetSummary.column)}</strong> categories with one feature at a time; they show association, not causation.</li>}
+                                {!measureSummary && !targetSummary && <li>Category and numeric charts show each feature's distribution; they do not imply a relationship between separate features.</li>}
+                                <li>Source context and measurement units should be confirmed from the original dataset; these summaries are descriptive, not causal findings.</li>
+                            </ul>
+                        </aside>
+                    </div>
                     </section>
-                )) : (
+                ) : (
                     <div className="workspace-content-grid">
                         <article className="dashboard-panel dataset-empty-panel">
                             <h2>{dataset ? "Your dataset is ready" : "Your dashboard is ready"}</h2>

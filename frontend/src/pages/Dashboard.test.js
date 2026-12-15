@@ -138,16 +138,23 @@ test("uses dataset features for a non-outcome dashboard and keeps controls avail
     );
 
     expect(await screen.findByRole("heading", { name: "Monthly sales" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Data catalogue" })).not.toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Dataset overview dashboard" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Monthly sales dashboard" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Revenue summary", level: 3 })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Dataset feature overview", level: 3 })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Revenue distribution" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Revenue summary", level: 3 })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Region" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Age" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Findings to review" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Findings and suggested actions" })).toBeInTheDocument();
+    expect(screen.getByText(/Each bar compares the average Revenue for a Region group/)).toBeInTheDocument();
+    expect(screen.getByText(/Source context and measurement units should be confirmed/)).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Outcome dashboard" })).not.toBeInTheDocument();
     const dashboardControls = container.querySelector(".dashboard-controls-grid");
     const firstFeatureCard = container.querySelector(".generic-measure-segment-grid .outcome-segment-card");
     expect(dashboardControls.compareDocumentPosition(firstFeatureCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const closingSections = container.querySelector(".outcome-closing-grid");
+    expect(container.querySelector(".generic-data-dashboard").lastElementChild).toBe(closingSections);
     expect(screen.getByRole("heading", { name: "Dashboard filters" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Build a chart" })).toBeInTheDocument();
     const regionChartType = screen.getByLabelText("Region chart type");
@@ -159,6 +166,7 @@ test("uses dataset features for a non-outcome dashboard and keeps controls avail
     expect(ageChartType.querySelector('option[value="line"]')).toBeInTheDocument();
     fireEvent.change(ageChartType, { target: { value: "line" } });
     expect(screen.getByRole("img", { name: "Age line chart of average Revenue" })).toBeInTheDocument();
+    expect(screen.getByText(/The line connects ranges to show a pattern/)).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Category breakdown" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Numeric summary" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Relationships between measures" })).not.toBeInTheDocument();
@@ -217,7 +225,7 @@ test("renders field-specific cards for a categorical-only dataset", async () => 
         throw new Error(`Unexpected request: ${path}`);
     });
 
-    render(
+    const { container } = render(
         <MemoryRouter initialEntries={["/dashboard"]}>
             <Dashboard />
         </MemoryRouter>,
@@ -232,12 +240,102 @@ test("renders field-specific cards for a categorical-only dataset", async () => 
     expect(screen.getByRole("heading", { name: "Build a chart" })).toBeInTheDocument();
     expect(screen.getByLabelText("Dimension")).toHaveValue("Region");
     expect(screen.queryByRole("option", { name: "CustomerID" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Findings and suggested actions" })).toBeInTheDocument();
+    expect(container.querySelector(".outcome-finding-action").textContent).toMatch(/most frequent displayed value in Plan/);
     const regionChartType = screen.getByLabelText("Region chart type");
     expect(regionChartType.querySelector('option[value="pie"]')).toBeInTheDocument();
     fireEvent.change(regionChartType, { target: { value: "pie" } });
     expect(screen.getByRole("img", { name: "Pie chart showing category shares for Region" })).toBeInTheDocument();
+    expect(screen.getByText(/Slices show each displayed value's share/)).toBeInTheDocument();
     fireEvent.change(regionChartType, { target: { value: "donut" } });
     expect(screen.getByRole("img", { name: "Donut chart showing category shares for Region" })).toBeInTheDocument();
+});
+
+test("builds a target-feature dashboard for multiclass attack labels", async () => {
+    const dataset = {
+        id: 18,
+        name: "Network traffic",
+        original_filename: "traffic.csv",
+        file_type: "csv",
+        file_size: 128,
+        status: "uploaded",
+        created_at: "2026-11-05T00:00:00Z",
+        row_count: 6,
+        column_count: 4,
+        missing_cells: 0,
+        version_number: 1,
+        headers: ["Source IP", "Protocol", "Flow Duration", "Label"],
+        preview_rows: [],
+    };
+    const analysis = {
+        id: 11,
+        dataset_id: 18,
+        created_at: "2026-11-05T00:01:00Z",
+        quality_issue_count: 0,
+        results: {
+            row_count: 6,
+            column_count: 4,
+            missing_cells: 0,
+            duplicate_rows: 0,
+            columns: [
+                { name: "Source IP", inferred_type: "categorical", classification: "identifier", missing_count: 0, unique_count: 6, top_values: [] },
+                { name: "Protocol", inferred_type: "numeric", classification: "numeric", missing_count: 0, unique_count: 2, statistics: { mean: 11, median: 11, minimum: 6, maximum: 17 }, top_values: [] },
+                { name: "Flow Duration", inferred_type: "numeric", classification: "numeric", missing_count: 0, unique_count: 6, statistics: { mean: 3.5, median: 3.5, minimum: 1, maximum: 6 }, top_values: [] },
+                { name: "Label", inferred_type: "categorical", classification: "categorical", missing_count: 0, unique_count: 3, top_values: [] },
+            ],
+            target: { column: "Label", class_counts: { BENIGN: 2, DDoS: 2, PortScan: 2 }, class_count: 3 },
+            class_feature_charts: [
+                {
+                    dimension: "Protocol",
+                    title: "Protocol",
+                    subtitle: "Label class mix by Protocol",
+                    dimension_type: "category",
+                    target_column: "Label",
+                    classes: ["BENIGN", "DDoS", "PortScan"],
+                    points: [
+                        { label: "6", count: 4, class_counts: { BENIGN: 2, DDoS: 0, PortScan: 2 } },
+                        { label: "17", count: 2, class_counts: { BENIGN: 0, DDoS: 2, PortScan: 0 } },
+                    ],
+                },
+                {
+                    dimension: "Flow Duration",
+                    title: "Flow Duration",
+                    subtitle: "Label class mix by Flow Duration",
+                    dimension_type: "numeric_range",
+                    target_column: "Label",
+                    classes: ["BENIGN", "DDoS", "PortScan"],
+                    points: [
+                        { label: "(1, 2]", count: 2, class_counts: { BENIGN: 2, DDoS: 0, PortScan: 0 } },
+                    ],
+                },
+            ],
+        },
+    };
+    apiRequest.mockImplementation(async (path) => {
+        if (path === "/api/datasets") return [dataset];
+        if (path === "/api/reports" || path === "/api/dashboard/exports") return [];
+        if (path === "/api/settings") return { dashboard_default_dataset_id: 18, dashboard_analysis_view: "overview", dashboard_time_range: "all" };
+        if (path.endsWith("/layout")) return { title: "Network traffic", visible_widgets: [], category_column: null, numeric_column: null };
+        if (path.endsWith("/dashboard")) return dataset;
+        if (path.endsWith("/analysis")) return analysis;
+        if (path.endsWith("/issues")) return [];
+        throw new Error(`Unexpected request: ${path}`);
+    });
+
+    render(
+        <MemoryRouter initialEntries={["/dashboard"]}>
+            <Dashboard />
+        </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Network traffic dashboard" })).toBeInTheDocument();
+    expect(screen.getByText("Classes in Label")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Label class distribution by Label" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Label class distribution by Protocol" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Label class distribution by Flow Duration" })).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "Label class distribution by Source IP" })).not.toBeInTheDocument();
+    expect(screen.getAllByText(/colored sections show how records in that group split across Label classes/)).toHaveLength(2);
+    expect(screen.getByRole("heading", { name: "Findings and suggested actions" })).toBeInTheDocument();
 });
 
 test("keeps dashboard controls available and applies filters and custom charts", async () => {
@@ -334,6 +432,9 @@ test("keeps dashboard controls available and applies filters and custom charts",
             const chartRequest = JSON.parse(options.body);
             return {
                 chart_type: chartRequest.chart_type,
+                dimension: chartRequest.dimension,
+                measure: chartRequest.measure,
+                aggregation: chartRequest.aggregation,
                 points: [{ label: "A", value: 2 }, { label: "B", value: 3 }],
             };
         }
@@ -342,7 +443,7 @@ test("keeps dashboard controls available and applies filters and custom charts",
         throw new Error(`Unexpected request: ${path}`);
     });
 
-    render(
+    const { container } = render(
         <MemoryRouter initialEntries={["/dashboard"]}>
             <Dashboard />
         </MemoryRouter>,
@@ -350,6 +451,10 @@ test("keeps dashboard controls available and applies filters and custom charts",
 
     expect(await screen.findByRole("heading", { name: "Student records" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Wellbeing outcome dashboard" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Findings and suggested actions" })).toBeInTheDocument();
+    expect(screen.getByText(/Each bar shows the share of records marked Yes within that Group group/)).toBeInTheDocument();
+    expect(screen.getByText(/These are descriptive patterns, not proof of cause/)).toBeInTheDocument();
+    expect(container.querySelector(".outcome-dashboard").lastElementChild).toHaveClass("outcome-closing-grid");
     expect(screen.queryByRole("heading", { name: "Category breakdown" })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Analysis view"), { target: { value: "activity" } });
     expect(screen.getByRole("heading", { name: "Dashboard filters" })).toBeInTheDocument();
@@ -359,6 +464,7 @@ test("keeps dashboard controls available and applies filters and custom charts",
     expect(createChartButton).toBeEnabled();
     fireEvent.click(createChartButton);
     expect(await screen.findByRole("img", { name: "Custom bar chart" })).toBeInTheDocument();
+    expect(screen.getByText(/Each bar counts records for a Group value/)).toBeInTheDocument();
     expect(apiRequest).toHaveBeenCalledWith(
         "/api/analysis/datasets/21/analysis/chart",
         expect.objectContaining({
@@ -543,6 +649,7 @@ test("generates folder dashboards in background without showing processing detai
         </MemoryRouter>,
     );
 
+    expect(screen.queryByRole("link", { name: "Data catalogue" })).not.toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "customers.csv" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "orders.csv" })).toBeInTheDocument();
     expect(apiRequest).toHaveBeenCalledWith(

@@ -28,6 +28,21 @@ test("generates and previews an Excel report before downloading it", async () =>
                 column_count: 2,
                 missing_cells: 1,
                 duplicate_rows: 0,
+                dashboard_summary: "Revenue is summarized by region.",
+                target: null,
+                measure_summary: { column: "revenue", mean: 45, median: 45, minimum: 10, maximum: 80 },
+                insights: [{ kind: "measure", text: "Revenue averages 45." }],
+                dashboard_findings: [{
+                    finding: "North has the highest average revenue.",
+                    action: "Check group size and units.",
+                }],
+                measure_segment_charts: [{
+                    dimension: "region",
+                    title: "Region",
+                    subtitle: "Average revenue by group",
+                    measure_column: "revenue",
+                    points: [{ label: "North", value: 50, count: 6 }],
+                }],
                 columns: [
                     {
                         name: "month",
@@ -64,7 +79,13 @@ test("generates and previews an Excel report before downloading it", async () =>
     fireEvent.change(await screen.findByLabelText("Report format"), { target: { value: "xlsx" } });
     fireEvent.click(screen.getByRole("button", { name: "Generate and preview" }));
 
-    expect(await screen.findByText("This is a content preview of the Excel workbook. Download the report to open its formatted worksheets.")).toBeInTheDocument();
+    expect(await screen.findByText("The Excel workbook includes Dashboard overview, Dashboard chart data, Dashboard findings, Field profiles, and Quality findings worksheets.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Dashboard overview" })).toBeInTheDocument();
+    expect(screen.getByText("Revenue is summarized by region.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Dashboard findings and suggested actions" })).toBeInTheDocument();
+    expect(screen.getByText("Check group size and units.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Dashboard charts and comparisons" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Region · measure comparison" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Column analysis" })).toBeInTheDocument();
     expect(screen.getByText("45")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Download report" })).toBeInTheDocument();

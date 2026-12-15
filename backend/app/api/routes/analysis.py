@@ -192,6 +192,7 @@ def get_latest_analysis(
         "measure_summary",
         "measure_segment_charts",
         "feature_distribution_charts",
+        "class_feature_charts",
         "supporting_metrics",
     }
     measure_segments_have_types = all(

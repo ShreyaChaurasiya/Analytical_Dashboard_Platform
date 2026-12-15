@@ -109,9 +109,22 @@ def _looks_like_identifier_name(name: str) -> bool:
         not lowered
         or lowered.isdigit()
         or lowered.startswith("unnamed:")
-        or any(term in lowered.split("_") for term in ("id", "uuid", "guid", "hash", "key", "identifier", "code"))
+        or any(term in lowered.replace("-", "_").replace(" ", "_").split("_") for term in (
+            "id", "uuid", "guid", "hash", "key", "identifier", "code", "ip", "addr", "address", "mac",
+        ))
         or lowered.endswith(("id", "uuid", "guid", "hash", "key", "identifier", "code"))
     )
+
+
+def _is_discrete_feature_name(name: str) -> bool:
+    tokens = str(name).strip().casefold().replace("-", "_").replace(" ", "_").split("_")
+    return any(token in {"port", "protocol", "flag", "status", "type", "category"} for token in tokens)
+
+
+def _categorical_feature_values(series: pd.Series, limit: int = 8) -> pd.Series:
+    values = series.astype("string").fillna("(blank)")
+    common_values = values.value_counts().head(limit).index
+    return values.where(values.isin(common_values), "Other values")
 
 
 def _semantic_classification(name: str, values: pd.Series, inferred_type: str) -> str:
@@ -200,18 +213,123 @@ def _build_insights(data: pd.DataFrame, columns: list[dict], measure_column: str
 
 
 def _detect_target(data: pd.DataFrame, columns: list[dict]) -> tuple[str | None, str | None]:
-    preferred_terms = ("depression", "depressed", "outcome", "target", "label", "response", "status")
+    preferred_terms = ("depression", "depressed", "attack", "outcome", "target", "label", "class", "response")
     for column in columns:
         name = column["name"]
-        if any(term in name.casefold() for term in preferred_terms) and column["unique_count"] == 2:
+        if (
+            any(term in name.casefold() for term in preferred_terms)
+            and column["classification"] != "identifier"
+            and 2 <= column["unique_count"] <= 20
+        ):
             values = data[name].dropna().astype(str).str.strip()
-            positive = next((value for value in values.unique() if value.casefold() in {"yes", "true", "1", "positive", "depressed", "at risk"}), None)
+            if column["unique_count"] > 2:
+                return name, None
+            positive = next(
+                (
+                    value for value in values.unique()
+                    if value.casefold() in {"yes", "true", "1", "positive", "depressed", "at risk"}
+                    or any(
+                        term in value.casefold()
+                        for term in (
+                            "attack", "attacked", "malicious", "ddos", "dos",
+                            "malware", "intrusion", "exploit", "phishing",
+                            "ransomware", "portscan", "heartbleed", "infiltration",
+                            "brute force", "bot",
+                        )
+                    )
+                ),
+                None,
+            )
             return name, positive or str(values.value_counts().index[-1])
     return None, None
 
 
+def _build_class_feature_charts(
+    data: pd.DataFrame,
+    columns: list[dict],
+    target_column: str,
+) -> list[dict]:
+    target_values = data[target_column].astype("string").str.strip()
+    target_values = target_values.mask(target_values.eq(""))
+    target_counts = target_values.dropna().value_counts()
+    common_classes = [str(value) for value in target_counts.head(8).index]
+    target_groups = target_values.astype("string").where(
+        target_values.isin(common_classes),
+        "Other classes",
+    )
+    class_labels = common_classes + (
+        ["Other classes"] if len(target_counts) > len(common_classes) else []
+    )
+    candidates = []
+
+    for column in columns:
+        name = column["name"]
+        if name == target_column or column["classification"] == "identifier":
+            continue
+        unique_count = column["unique_count"]
+        if column["inferred_type"] in {"categorical", "boolean"} and 2 <= unique_count <= 20:
+            feature_values = data[name].astype("string").fillna("(blank)")
+            feature_type = "category"
+        elif column["inferred_type"] == "numeric" and (
+            2 <= unique_count <= 12 or _is_discrete_feature_name(name)
+        ):
+            feature_values = data[name].astype("string").fillna("(blank)")
+            feature_type = "category"
+        elif column["inferred_type"] == "numeric" and unique_count > 12:
+            numeric_values = pd.to_numeric(data[name], errors="coerce")
+            try:
+                feature_values = pd.qcut(
+                    numeric_values,
+                    q=min(5, int(numeric_values.nunique())),
+                    duplicates="drop",
+                ).astype("string")
+            except ValueError:
+                continue
+            feature_type = "numeric_range"
+        else:
+            continue
+
+        frame = pd.DataFrame({
+            "feature": feature_values,
+            "target": target_groups,
+        }).dropna(subset=["feature", "target"])
+        feature_counts = frame["feature"].value_counts()
+        common_features = [str(value) for value in feature_counts.head(8).index]
+        frame["feature"] = frame["feature"].astype(str).where(
+            frame["feature"].astype(str).isin(common_features),
+            "Other values",
+        )
+        counts = pd.crosstab(frame["feature"], frame["target"])
+        if counts.empty:
+            continue
+        points = [
+            {
+                "label": str(label),
+                "count": int(row.sum()),
+                "class_counts": {
+                    class_label: int(row.get(class_label, 0))
+                    for class_label in class_labels
+                },
+            }
+            for label, row in counts.iterrows()
+        ]
+        candidates.append({
+            "dimension": name,
+            "title": name.replace("_", " ").title(),
+            "subtitle": f"{target_column} class mix by {name}",
+            "dimension_type": feature_type,
+            "target_column": target_column,
+            "classes": class_labels,
+            "points": points,
+        })
+
+    categorical_charts = [chart for chart in candidates if chart["dimension_type"] == "category"]
+    numeric_charts = [chart for chart in candidates if chart["dimension_type"] == "numeric_range"]
+    return (categorical_charts + numeric_charts)[:8]
+
+
 def _build_segment_charts(data: pd.DataFrame, columns: list[dict], target_column: str, positive_label: str) -> tuple[list[dict], list[str]]:
-    target = data[target_column].astype(str).str.strip().str.casefold()
+    target = data[target_column].astype("string").str.strip().str.casefold()
     positive = target == positive_label.casefold()
     charts: list[dict] = []
     warnings: list[str] = []
@@ -219,13 +337,22 @@ def _build_segment_charts(data: pd.DataFrame, columns: list[dict], target_column
         name = column["name"]
         if name == target_column or column["classification"] == "identifier":
             continue
-        if column["inferred_type"] in {"categorical", "boolean"} and 2 <= column["unique_count"] <= 12:
-            frame = pd.DataFrame({"label": data[name].astype("string").fillna("(blank)"), "positive": positive}).groupby("label", sort=False)["positive"].agg(["mean", "count"]).sort_values("mean", ascending=False).head(12)
+        if (
+            column["inferred_type"] in {"categorical", "boolean"}
+            and 2 <= column["unique_count"] <= 12
+        ) or (
+            column["inferred_type"] == "numeric"
+            and (
+                2 <= column["unique_count"] <= 12
+                or _is_discrete_feature_name(name)
+            )
+        ):
+            frame = pd.DataFrame({"label": _categorical_feature_values(data[name]), "positive": positive, "target": target}).dropna(subset=["target"]).groupby("label", sort=False)["positive"].agg(["mean", "count"]).sort_values("mean", ascending=False).head(12)
         elif column["inferred_type"] == "numeric" and column["unique_count"] > 6:
             values = pd.to_numeric(data[name], errors="coerce")
             try:
                 labels = pd.qcut(values, q=min(6, values.nunique()), duplicates="drop")
-                frame = pd.DataFrame({"label": labels.astype(str), "positive": positive}).groupby("label", sort=False)["positive"].agg(["mean", "count"])
+                frame = pd.DataFrame({"label": labels.astype(str), "positive": positive, "target": target}).dropna(subset=["target"]).groupby("label", sort=False)["positive"].agg(["mean", "count"])
             except ValueError:
                 continue
         else:
@@ -257,9 +384,15 @@ def _build_measure_segment_charts(
         if (
             column["inferred_type"] in {"categorical", "boolean"}
             and 2 <= column["unique_count"] <= 12
+        ) or (
+            column["inferred_type"] == "numeric"
+            and (
+                2 <= column["unique_count"] <= 12
+                or _is_discrete_feature_name(name)
+            )
         ):
             frame = pd.DataFrame({
-                "label": data[name].astype("string").fillna("(blank)"),
+                "label": _categorical_feature_values(data[name]),
                 "measure": measure,
             }).dropna(subset=["measure"])
             grouped = frame.groupby("label", sort=False)["measure"].agg(["mean", "count"])
@@ -315,25 +448,29 @@ def _build_feature_distribution_charts(
 ) -> list[dict]:
     charts = []
     for column in columns:
+        is_categorical = column["inferred_type"] in {"categorical", "boolean"}
+        is_discrete_numeric = (
+            column["inferred_type"] == "numeric"
+            and (
+                column["unique_count"] <= 12
+                or _is_discrete_feature_name(column["name"])
+            )
+        )
         if (
             column["classification"] == "identifier"
-            or column["inferred_type"] not in {"categorical", "boolean"}
-            or not 2 <= column["unique_count"] <= 12
+            or not (is_categorical or is_discrete_numeric)
+            or not 2 <= column["unique_count"] <= 100
         ):
             continue
-        counts = (
-            data[column["name"]]
-            .astype("string")
-            .fillna("(blank)")
-            .value_counts(sort=True)
-            .head(8)
-        )
+        feature_values = _categorical_feature_values(data[column["name"]], limit=8)
+        counts = feature_values.value_counts(sort=True)
         if counts.empty:
             continue
         charts.append({
             "dimension": column["name"],
             "title": column["name"].replace("_", " ").title(),
-            "subtitle": f"Records by {column['name']}",
+            "subtitle": f"Record counts by {column['name']}",
+            "dimension_type": "categorical" if is_categorical else "discrete_numeric",
             "points": [
                 {"label": str(label), "count": int(count)}
                 for label, count in counts.items()
@@ -436,7 +573,11 @@ def analyze_dataframe(data: pd.DataFrame) -> dict:
             }
         )
 
-    visual_numeric_columns = [name for name in numeric_data if not _looks_like_identifier_name(name)]
+    target_column, positive_label = _detect_target(data, columns)
+    visual_numeric_columns = [
+        name for name in numeric_data
+        if not _looks_like_identifier_name(name) and name != target_column
+    ]
     correlation_columns = visual_numeric_columns[:20]
     correlations: dict[str, dict[str, float | None]] = {}
     if len(correlation_columns) > 1:
@@ -455,17 +596,19 @@ def analyze_dataframe(data: pd.DataFrame) -> dict:
         }
 
     date_column = next(iter(datetime_data), None)
-    measure_column = None
-    if numeric_data:
-        measure_column = next(
-            (
-                name for name in visual_numeric_columns
-                if any(term in name.casefold() for term in (
-                    "revenue", "sales", "amount", "total", "value", "price", "cost", "profit"
-                ))
-            ),
-            (visual_numeric_columns[0] if visual_numeric_columns else None),
-        )
+    measure_terms = (
+        "revenue", "sales", "amount", "total", "value", "price", "cost",
+        "profit", "score", "rating", "grade", "cgpa", "age", "duration",
+        "count", "packet", "byte", "size", "weight", "height", "quantity",
+        "volume", "temperature", "latency", "frequency",
+    )
+    measure_column = next(
+        (
+            name for name in visual_numeric_columns
+            if any(term in name.casefold() for term in measure_terms)
+        ),
+        None,
+    )
 
     trend = []
     if date_column and measure_column:
@@ -532,14 +675,16 @@ def analyze_dataframe(data: pd.DataFrame) -> dict:
                 "points": points,
             }
 
-    target_column, positive_label = _detect_target(data, columns)
     segment_charts = []
     measure_segment_charts = []
     feature_distribution_charts = []
+    class_feature_charts = []
     analytical_warnings = []
     target_summary = None
     measure_summary = None
     supporting_metrics = {}
+    if not target_column:
+        feature_distribution_charts = _build_feature_distribution_charts(data, columns)
     if measure_column and not target_column:
         measure_stats = next(
             (column["statistics"] for column in columns if column["name"] == measure_column),
@@ -561,29 +706,36 @@ def analyze_dataframe(data: pd.DataFrame) -> dict:
                 columns,
                 measure_column,
             )
-    elif not target_column:
-        feature_distribution_charts = _build_feature_distribution_charts(data, columns)
-    for metric_name, terms, statistic in (
-        ("average", ("cgpa", "score", "rating", "grade"), "mean"),
-        ("median", ("cost", "amount", "price", "income", "revenue"), "median"),
-    ):
-        candidate = next((column for column in columns if column["inferred_type"] == "numeric" and any(term in column["name"].casefold() for term in terms)), None)
-        if candidate is None:
-            numeric_candidates = [column for column in columns if column["inferred_type"] == "numeric" and column["classification"] != "identifier"]
-            candidate = numeric_candidates[0 if metric_name == "average" else min(1, len(numeric_candidates) - 1)] if numeric_candidates else None
-        if candidate and candidate.get("statistics"):
-            supporting_metrics[metric_name] = {"column": candidate["name"], "value": candidate["statistics"].get(statistic)}
     if target_column and positive_label:
-        target_values = data[target_column].astype(str).str.strip()
-        positive_count = int((target_values.str.casefold() == positive_label.casefold()).sum())
+        target_values = data[target_column].astype("string").str.strip()
+        target_values = target_values.mask(target_values.eq(""))
+        observed_targets = target_values.dropna()
+        positive_count = int((observed_targets.str.casefold() == positive_label.casefold()).sum())
+        class_counts = {str(key): int(value) for key, value in observed_targets.value_counts().items()}
         target_summary = {
             "column": target_column,
             "positive_label": positive_label,
             "positive_count": positive_count,
-            "positive_rate": round(positive_count / len(data) * 100, 1),
-            "class_counts": {str(key): int(value) for key, value in target_values.value_counts().items()},
+            "positive_rate": round(positive_count / len(observed_targets) * 100, 1) if len(observed_targets) else 0,
+            "class_counts": class_counts,
+            "class_count": len(class_counts),
+            "labeled_count": len(observed_targets),
         }
         segment_charts, analytical_warnings = _build_segment_charts(data, columns, target_column, positive_label)
+    elif target_column:
+        target_values = data[target_column].astype("string").str.strip()
+        target_values = target_values.mask(target_values.eq(""))
+        class_counts = {
+            str(key): int(value)
+            for key, value in target_values.dropna().value_counts().items()
+        }
+        target_summary = {
+            "column": target_column,
+            "class_counts": class_counts,
+            "class_count": len(class_counts),
+            "labeled_count": sum(class_counts.values()),
+        }
+        class_feature_charts = _build_class_feature_charts(data, columns, target_column)
     filters = _build_filters(
         data,
         columns,
@@ -611,6 +763,7 @@ def analyze_dataframe(data: pd.DataFrame) -> dict:
         "measure_summary": measure_summary,
         "measure_segment_charts": measure_segment_charts,
         "feature_distribution_charts": feature_distribution_charts,
+        "class_feature_charts": class_feature_charts,
         "analytical_warnings": analytical_warnings,
         "supporting_metrics": supporting_metrics,
     }

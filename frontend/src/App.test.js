@@ -816,7 +816,20 @@ test("runs and displays quality findings for the selected dataset", async () => 
   fireEvent.click(screen.getByRole("button", { name: "Run quality checks" }));
   expect(await screen.findByText("1 of 2 rows have a missing value.")).toBeInTheDocument();
   expect(screen.getByText("medium")).toBeInTheDocument();
-  expect(screen.getByText("Column: amount · 1 affected row")).toBeInTheDocument();
+  expect(screen.getByText("amount")).toBeInTheDocument();
+  expect(screen.getByText(/affected row/)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "High 0" }));
+  expect(screen.getByText("No findings match these filters")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Medium 1" }));
+  expect(screen.getByText("1 of 2 rows have a missing value.")).toBeInTheDocument();
+
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search findings" }), {
+    target: { value: "no matching column" },
+  });
+  expect(screen.getByText("No findings match these filters")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(screen.getByText("1 of 2 rows have a missing value.")).toBeInTheDocument();
   window.localStorage.clear();
 });
 

@@ -15,7 +15,7 @@ from app.models.report import Report
 from app.models.user import User
 from app.schemas.report import ReportCreate, ReportPreview, ReportSummary
 from app.services.dataset_service import get_owned_dataset
-from app.services.report_service import generate_report
+from app.services.report_service import build_dashboard_findings, generate_report
 from app.services.storage_service import (
     delete_report_file,
     get_report_file_path,
@@ -176,7 +176,20 @@ def preview_report(
         column_count=analysis.results["column_count"],
         missing_cells=analysis.results["missing_cells"],
         duplicate_rows=analysis.results["duplicate_rows"],
+        date_column=analysis.results.get("date_column"),
         columns=analysis.results["columns"],
+        dashboard_summary=analysis.results.get("dataset_summary"),
+        target=analysis.results.get("target"),
+        measure_summary=analysis.results.get("measure_summary"),
+        insights=analysis.results.get("insights", []),
+        dashboard_findings=build_dashboard_findings(analysis.results),
+        trend=analysis.results.get("trend", []),
+        segment_charts=analysis.results.get("segment_charts", []),
+        class_feature_charts=analysis.results.get("class_feature_charts", []),
+        feature_distribution_charts=analysis.results.get("feature_distribution_charts", []),
+        measure_segment_charts=analysis.results.get("measure_segment_charts", []),
+        chart_recommendations=analysis.results.get("chart_recommendations", []),
+        analytical_warnings=analysis.results.get("analytical_warnings", []),
         quality_issues=[
             {
                 "issue_type": issue.issue_type,
@@ -184,6 +197,7 @@ def preview_report(
                 "severity": issue.severity,
                 "affected_rows": issue.affected_rows,
                 "description": issue.description,
+                "details": issue.details,
             }
             for issue in issues
         ],
