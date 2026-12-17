@@ -10,11 +10,23 @@ test("shows the public landing page to visitors who are not signed in", () => {
     </MemoryRouter>,
   );
 
-  expect(screen.getByRole("heading", { name: /Make your data make sense/i })).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Register" })).toHaveAttribute("href", "/registration");
+  expect(screen.getByRole("heading", { name: /From data to clear decisions/i })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Get started" })).toHaveAttribute("href", "/register");
+  expect(screen.queryByText("YOUR WORKFLOW")).not.toBeInTheDocument();
+  expect(screen.queryByText("PUBLIC DATA EXAMPLE")).not.toBeInTheDocument();
+  expect(screen.queryByText("PUBLIC EXAMPLES")).not.toBeInTheDocument();
+  expect(screen.queryByText("EXPLORE A REAL EXAMPLE")).not.toBeInTheDocument();
+  expect(screen.queryByText("India rainfall")).not.toBeInTheDocument();
+  expect(screen.getByRole("img", { name: "Analytical Dashboard Platform" })).toBeInTheDocument();
+  expect(screen.getByRole("img", { name: "C-DAC" })).toBeInTheDocument();
+  expect(screen.getByRole("img", { name: "Dashboard mini line graph showing an upward trend" })).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Upload a dataset" })).not.toBeInTheDocument();
+  expect(screen.queryByText("Quality checks")).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Using Public Data Responsibly" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Download" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("link", { name: "Login" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("link", { name: "Get started" })).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login");
+  const publicMainNavigation = within(screen.getByRole("banner")).getByRole("navigation", { name: "Main navigation" });
+  expect(within(publicMainNavigation).queryByRole("link", { name: "Settings" })).not.toBeInTheDocument();
 });
 
 test("redirects unauthenticated dashboard visitors to login", () => {
@@ -28,9 +40,34 @@ test("redirects unauthenticated dashboard visitors to login", () => {
   expect(screen.getByRole("heading", { name: "Log in" })).toBeInTheDocument();
 });
 
+test("opens a public data example on its own page", () => {
+  window.localStorage.clear();
+  render(
+    <MemoryRouter initialEntries={["/public-data/cpi"]}>
+      <App />
+    </MemoryRouter>,
+  );
+
+  expect(screen.getByRole("heading", { name: "Consumer prices", level: 1 })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Consumer prices data" })).toBeInTheDocument();
+});
+
+test("opens the public data examples page", () => {
+  window.localStorage.clear();
+  render(
+    <MemoryRouter initialEntries={["/public-examples"]}>
+      <App />
+    </MemoryRouter>,
+  );
+
+  expect(screen.getByRole("heading", { name: "Public data examples", level: 1 })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "India rainfall" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Using Public Data Responsibly" })).toBeInTheDocument();
+  expect(screen.getAllByText("EXPLORE A REAL EXAMPLE").length).toBeGreaterThan(0);
+});
+
 test.each([
   ["/about", "Make analysis easier to understand."],
-  ["/help", "Move from a file to a clear finding."],
 ])("allows visitors to open the public %s page without signing in", (path, heading) => {
   window.localStorage.clear();
   render(
@@ -109,7 +146,7 @@ test("saves main settings to the signed-in account", async () => {
   expect(screen.queryByRole("link", { name: "← Back to dashboard" })).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute("href", "/");
   const settingsNavigation = screen.getByRole("navigation", { name: "Main navigation" });
-  ["Home", "Dashboard", "About", "Help", "Settings"].forEach((label) => {
+  ["Home", "Dashboard", "About", "Settings"].forEach((label) => {
     expect(within(settingsNavigation).getByRole("link", { name: label })).toBeInTheDocument();
   });
   const categoryNavigation = screen.getByRole("navigation", { name: "Settings categories" });
@@ -539,10 +576,10 @@ test("uses the saved Home example and exposes main settings from Home", async ()
     </MemoryRouter>,
   );
 
-  expect(await screen.findByText("Data example · Consumer prices")).toBeInTheDocument();
+  expect(await screen.findByText("Consumer prices", { exact: true })).toBeInTheDocument();
   const header = screen.getByRole("banner");
   const mainNavigation = within(header).getByRole("navigation", { name: "Main navigation" });
-  ["Home", "Dashboard", "About", "Help", "Settings"].forEach((label) => {
+  ["Home", "Dashboard", "About", "Settings"].forEach((label) => {
     expect(within(mainNavigation).getByRole("link", { name: label })).toBeInTheDocument();
   });
   window.localStorage.clear();
@@ -605,7 +642,7 @@ test("applies saved dashboard defaults when the dashboard opens", async () => {
     expect(screen.getByLabelText("Dataset")).toHaveValue("12");
   });
   const dashboardNavigation = screen.getByRole("complementary", { name: "Dashboard sections" });
-  ["Home", "Dashboard", "Help centre", "Settings"].forEach((label) => {
+  ["Home", "Dashboard", "Settings"].forEach((label) => {
     expect(within(dashboardNavigation).getByRole("link", { name: label })).toBeInTheDocument();
   });
   expect(within(dashboardNavigation).queryByRole("link", { name: "About" })).not.toBeInTheDocument();

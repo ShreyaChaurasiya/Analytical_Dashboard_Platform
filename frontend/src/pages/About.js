@@ -1,20 +1,20 @@
 import { Link } from "react-router-dom";
 
-const officialLinks = [
+const platformResources = [
   {
-    title: "About C-DAC",
-    description: "Official overview of C-DAC and its role in research and development.",
-    href: "https://www.cdac.in/index.aspx?id=about",
+    title: "Platform overview",
+    description: "Learn how datasets, analysis, quality checks, and reports work together.",
+    href: "/",
   },
   {
-    title: "Vision, mission and values",
-    description: "The official vision, mission and core values that guide C-DAC.",
-    href: "https://www.cdac.in/?id=VisionMission",
+    title: "Public data examples",
+    description: "Explore source-linked examples and charts without an account.",
+    href: "/public-examples",
   },
   {
-    title: "C-DAC contact directory",
-    description: "Official centre locations and contact information, including Delhi.",
-    href: "https://www.cdac.in/index.aspx?id=contact",
+    title: "Account access",
+    description: "Register for the platform or recover access from the sign-in page.",
+    href: "/login",
   },
 ];
 
@@ -31,7 +31,6 @@ function About() {
           </p>
           <div className="about-actions">
             <Link className="about-button about-button-primary" to="/register">Get started</Link>
-            <Link className="about-button about-button-secondary" to="/help">Visit help centre</Link>
           </div>
         </div>
         <div className="about-hero-panel" aria-label="Platform workflow">
@@ -90,29 +89,21 @@ function About() {
 
       <section className="about-section about-official">
         <div className="about-section-heading">
-          <p className="about-eyebrow">OFFICIAL REFERENCES</p>
-          <h2>Learn more about C-DAC</h2>
-          <p>Read the official sources for institutional information, mission, values, and contact details.</p>
+          <p className="about-eyebrow">PLATFORM RESOURCES</p>
+          <h2>Explore the platform</h2>
+          <p>Find practical starting points for public data, account access, and the ADP workspace.</p>
         </div>
         <div className="about-reference-grid">
-          {officialLinks.map((item) => (
-            <a key={item.title} className="about-reference-card" href={item.href} target="_blank" rel="noreferrer">
+          {platformResources.map((item) => (
+            <Link key={item.title} className="about-reference-card" to={item.href}>
               <strong>{item.title}</strong>
               <span>{item.description}</span>
-              <em>Open official source ↗</em>
-            </a>
+              <em>Explore resource →</em>
+            </Link>
           ))}
         </div>
       </section>
 
-      <section className="about-contact">
-        <div>
-          <p className="about-eyebrow">C-DAC DELHI</p>
-          <h2>Need institutional information?</h2>
-          <p>For official C-DAC information, use the contact directory and sources above. For platform access, register or use the password-reset option on the sign-in page.</p>
-        </div>
-        <address>Plot no. 20, FC-33<br />Institutional Area, Jasola<br />New Delhi - 110025, India</address>
-      </section>
     </div>
   );
 }

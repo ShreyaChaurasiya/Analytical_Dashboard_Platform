@@ -23,12 +23,6 @@ function Footer({ variant }) {
                     <h2>Resources</h2>
                     <Link to="/#home-topics">Data examples</Link>
                     <Link to="/#home-guides">Analysis guide</Link>
-                </nav>
-
-                <nav className="site-footer-column" aria-label="Help and support">
-                    <h2>Help &amp; support</h2>
-                    <Link to="/help">Help centre</Link>
-                    <Link to="/#home-help">Frequently asked questions</Link>
                     <Link to="/about">About the platform</Link>
                 </nav>
 

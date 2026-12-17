@@ -514,6 +514,135 @@ def _column_type(series: pd.Series) -> tuple[str, pd.Series | None]:
     return "categorical", None
 
 
+def build_classification_model(
+    data: pd.DataFrame,
+    columns: list[dict],
+    target_column: str | None,
+) -> dict:
+    """Train a bounded backend classifier for a detected categorical target."""
+    unavailable = {"available": False, "target_column": target_column}
+    if not target_column or target_column not in data.columns:
+        return {**unavailable, "reason": "No suitable target column was detected."}
+
+    target = data[target_column].astype("string").str.strip().replace("", pd.NA)
+    labeled = target.notna()
+    target = target[labeled]
+    class_counts = target.value_counts()
+    if len(class_counts) < 2:
+        return {**unavailable, "reason": "The target needs at least two classes."}
+    if class_counts.min() < 4:
+        return {**unavailable, "reason": "Each target class needs at least four records for a reliable split."}
+
+    feature_columns = [
+        column["name"]
+        for column in columns
+        if column["name"] != target_column
+        and column["classification"] != "identifier"
+        and column["inferred_type"] != "empty"
+        and column["name"] in data.columns
+    ]
+    if not feature_columns:
+        return {**unavailable, "reason": "No non-identifier feature columns were available."}
+
+    try:
+        from sklearn.compose import ColumnTransformer
+        from sklearn.ensemble import RandomForestClassifier
+        from sklearn.impute import SimpleImputer
+        from sklearn.metrics import (
+            accuracy_score,
+            confusion_matrix,
+            precision_score,
+            recall_score,
+        )
+        from sklearn.model_selection import train_test_split
+        from sklearn.pipeline import Pipeline
+        from sklearn.preprocessing import OneHotEncoder
+    except ImportError:
+        return {**unavailable, "reason": "scikit-learn is not installed on the backend."}
+
+    numeric_columns = [
+        column["name"]
+        for column in columns
+        if column["name"] in feature_columns and column["inferred_type"] == "numeric"
+    ]
+    categorical_columns = [column for column in feature_columns if column not in numeric_columns]
+    working = data.loc[labeled, feature_columns].copy()
+    for column in numeric_columns:
+        working[column] = pd.to_numeric(working[column], errors="coerce")
+    for column in categorical_columns:
+        working[column] = working[column].astype("string")
+
+    numeric_pipeline = Pipeline([("imputer", SimpleImputer(strategy="median"))])
+    try:
+        encoder = OneHotEncoder(handle_unknown="ignore", sparse_output=False)
+    except TypeError:
+        encoder = OneHotEncoder(handle_unknown="ignore", sparse=False)
+    categorical_pipeline = Pipeline([
+        ("imputer", SimpleImputer(strategy="most_frequent")),
+        ("encoder", encoder),
+    ])
+    transformers = []
+    if numeric_columns:
+        transformers.append(("numeric", numeric_pipeline, numeric_columns))
+    if categorical_columns:
+        transformers.append(("categorical", categorical_pipeline, categorical_columns))
+    if not transformers:
+        return {**unavailable, "reason": "No model-compatible features were available."}
+
+    preprocessor = ColumnTransformer(transformers=transformers, remainder="drop")
+    model = Pipeline([
+        ("preprocessor", preprocessor),
+        ("classifier", RandomForestClassifier(
+            n_estimators=160,
+            random_state=42,
+            class_weight="balanced",
+            n_jobs=-1,
+        )),
+    ])
+    try:
+        train_data, test_data, train_target, test_target = train_test_split(
+            working,
+            target,
+            test_size=0.25,
+            random_state=42,
+            stratify=target,
+        )
+        model.fit(train_data, train_target)
+        predictions = model.predict(test_data)
+        labels = [str(value) for value in class_counts.index]
+        matrix = confusion_matrix(test_target, predictions, labels=class_counts.index)
+        report = {
+            "accuracy": round(float(accuracy_score(test_target, predictions)), 4),
+            "precision_weighted": round(float(precision_score(test_target, predictions, average="weighted", zero_division=0)), 4),
+            "recall_weighted": round(float(recall_score(test_target, predictions, average="weighted", zero_division=0)), 4),
+            "precision_macro": round(float(precision_score(test_target, predictions, average="macro", zero_division=0)), 4),
+            "recall_macro": round(float(recall_score(test_target, predictions, average="macro", zero_division=0)), 4),
+            "train_records": int(len(train_data)),
+            "test_records": int(len(test_data)),
+            "classes": labels,
+            "confusion_matrix": matrix.tolist(),
+        }
+        transformed_names = model.named_steps["preprocessor"].get_feature_names_out()
+        importances = model.named_steps["classifier"].feature_importances_
+        grouped_importance = {name: 0.0 for name in feature_columns}
+        for transformed_name, importance in zip(transformed_names, importances):
+            feature_name = str(transformed_name).split("__", 1)[-1]
+            source_name = next(
+                (name for name in sorted(feature_columns, key=len, reverse=True)
+                 if feature_name == name or feature_name.startswith(f"{name}_")),
+                feature_name,
+            )
+            grouped_importance[source_name] = grouped_importance.get(source_name, 0.0) + float(importance)
+        report["feature_importance"] = [
+            {"column": name, "importance": round(value, 6)}
+            for name, value in sorted(grouped_importance.items(), key=lambda item: item[1], reverse=True)
+            if value > 0
+        ][:15]
+        return {"available": True, "target_column": target_column, **report}
+    except (TypeError, ValueError) as error:
+        return {**unavailable, "reason": f"The classification model could not be trained: {error}"}
+
+
 def analyze_dataframe(
     data: pd.DataFrame, *, type_overrides: dict[str, str] | None = None
 ) -> dict:
@@ -797,6 +926,7 @@ def analyze_dataframe(
         excluded_columns={target_column} if target_column else None,
     )
     recommendations = _recommend_charts(columns, date_column, measure_column, correlations)
+    classification_model = build_classification_model(data, columns, target_column)
     insights = _build_insights(data, columns, measure_column, date_column, int(data.duplicated().sum()), missing_cells)
 
     # Pre-aggregate category/measure pairs in the backend so the dashboard can
@@ -884,6 +1014,7 @@ def analyze_dataframe(
         "class_feature_charts": class_feature_charts,
         "analytical_warnings": analytical_warnings,
         "supporting_metrics": supporting_metrics,
+        "classification_model": classification_model,
 
         "axis_charts": axis_charts,
     }

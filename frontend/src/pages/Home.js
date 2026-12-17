@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { useLocation } from "react-router-dom";
-import { apiRequest } from "../api/client";
+import { Link, useLocation, useParams } from "react-router-dom";
 import "./Home.css";
 
 const rainfall = [
@@ -12,7 +11,7 @@ const rainfall = [
 
 const chartSource = "https://hydro.imd.gov.in/hydrometweb/%28S%28qwluyvfwmga5piyqyzrlif55%29%29/PRODUCTS/Publications/Rainfall%20Statistics%20of%20India%20-%202015/Rainfall%20Statistics%20of%20India%20-%202015.pdf";
 
-const examples = {
+export const examples = {
     rainfall: {
         title: "India rainfall", sourceLabel: "IMD historical data · 2015", source: "India Meteorological Department, Rainfall Statistics of India — 2015", sourceUrl: chartSource,
         period: "South-West monsoon · 2015", measure: "Rainfall · millimetres", status: "Historical sample",
@@ -98,7 +97,7 @@ function MonthlyRainfallChart() {
     </>;
 }
 
-function RainfallChart({ type }) {
+export function RainfallChart({ type }) {
     if (type === "rain-monthly") return <MonthlyRainfallChart />;
     if (type === "rain-departure") {
         const zero = 75;
@@ -198,7 +197,7 @@ function ExampleChart({ exampleKey, view }) {
     return null;
 }
 
-const topicCards = [
+export const topicCards = [
     { key: "rainfall", category: "Climate · Agriculture", title: "Monsoon rainfall by month and state", measures: "Observed and normal rainfall (mm), monthly departure (%).", example: "In 2015, June recorded 189.0 mm against a 163.6 mm normal (+16%).", link: chartSource, linkText: "Open IMD rainfall explorer →" },
     { key: "cpi", category: "Economy · Prices", title: "Consumer Price Index (CPI)", measures: "Monthly price index and inflation by consumer group and rural/urban sector.", example: "Food inflation eased in both rural and urban areas from December 2024 to January 2025.", link: examples.cpi.sourceUrl, linkText: "Open MoSPI January 2025 CPI release →" },
     { key: "market", category: "Markets · Trading", title: "Equity returns across time horizons", measures: "Index returns across one month, three months, and one year.", example: "NIFTY 50 returns were negative over one and three months, but positive over one year at the report date.", link: examples.market.sourceUrl, linkText: "Open NSE Indices December 2024 report →" },
@@ -240,9 +239,7 @@ function Home() {
             return false;
         }
     });
-    const [activeExample, setActiveExample] = useState("rainfall");
-    const [activeViewIndex, setActiveViewIndex] = useState(0);
-    const [settingsError, setSettingsError] = useState(location.state?.settingsError || "");
+    const [settingsError] = useState(location.state?.settingsError || "");
 
     useEffect(() => {
         const refreshAuthState = () => {
@@ -262,81 +259,64 @@ function Home() {
         };
     }, []);
 
-    useEffect(() => {
-        const token = window.localStorage.getItem("adp-access-token");
-        if (!token) return undefined;
-
-        let isCurrent = true;
-        apiRequest("/api/settings", { token })
-            .then((settings) => {
-                if (!isCurrent) return;
-                setSettingsError("");
-                const sample = Object.prototype.hasOwnProperty.call(examples, settings.home_featured_sample)
-                    ? settings.home_featured_sample
-                    : "rainfall";
-                setActiveExample(sample);
-                setActiveViewIndex(0);
-            })
-            .catch((error) => {
-                if (isCurrent) setSettingsError(error.message || "Home preferences could not be loaded.");
-            });
-        return () => {
-            isCurrent = false;
-        };
-    }, [location.state?.settingsError]);
-
-    const data = examples[activeExample];
-    const view = data.views[activeViewIndex];
-    const changeView = (direction) => setActiveViewIndex((current) => (current + direction + data.views.length) % data.views.length);
-    const selectExample = (key) => {
-        setActiveExample(key);
-        setActiveViewIndex(0);
-        const reduceMotion = document.documentElement.dataset.adpReduceMotion === "true";
-        document.getElementById("home-preview")?.scrollIntoView?.({
-            behavior: reduceMotion ? "auto" : "smooth",
-            block: "center",
-        });
-    };
-
     return (
         <div className="home-page">
             <div className="home-main-content">
                 {settingsError && <p className="home-settings-error" role="alert">{settingsError}</p>}
                 <section className="home-hero" aria-labelledby="home-heading">
                     <div className="home-hero-copy">
-                        <p className="home-eyebrow">A workspace for clear analysis</p>
-                        <h1 id="home-heading">Make your data<br/>make sense.</h1>
-                        <p className="home-hero-description">Prepare a dataset, explore what it shows, and present findings with enough context for others to understand.</p>
-                        <div className="home-hero-highlights" aria-label="What you can do">
-                            <span><i aria-hidden="true">✓</i> Check data quality</span>
-                            <span><i aria-hidden="true">✓</i> Explore clear charts</span>
-                            <span><i aria-hidden="true">✓</i> Share sourced reports</span>
+                        <p className="home-eyebrow"><span aria-hidden="true" />A clearer way to work with data</p>
+                        <h1 id="home-heading">From data to<br/>clear decisions.</h1>
+                        <p className="home-hero-description">{isAuthenticated ? "Prepare a dataset, check its quality, explore interactive charts, and share a report—all in one workspace." : "Create an account to prepare and understand your data in one workspace."}</p>
+                        <div className="home-hero-actions">
+                            {isAuthenticated ? (
+                                <>
+                                    <Link className="home-button home-button-secondary" to="/dashboard">Open workspace</Link>
+                                </>
+                            ) : (
+                                <>
+                                    <Link className="home-button home-button-primary" to="/register">Get started</Link>
+                                    <Link className="home-button home-button-secondary" to="/login">Sign in</Link>
+                                </>
+                            )}
+                            {isAuthenticated && <Link className="home-explore-link" to="/public-examples">View public data <span aria-hidden="true">→</span></Link>}
                         </div>
-                        <p className="home-credential-note"><strong>New to the platform?</strong> Register to receive your sign-in username and temporary password by email.</p>
-
+                        {!isAuthenticated && <p className="home-credential-note"><strong>New to the platform?</strong> Create an account to receive your sign-in details and start exploring your data.</p>}
+                        {isAuthenticated && <ul className="home-hero-benefits" aria-label="Workspace features">
+                            <li>Interactive charts</li>
+                            <li>Downloadable reports</li>
+                        </ul>}
                     </div>
-                    <section className="home-preview" id="home-preview" aria-label="Interactive public data example">
-                        <div className="home-preview-topbar"><strong>Data example · {data.title}</strong><span>{data.sourceLabel}</span></div>
-                        <div className="home-metric-grid">{data.summary.map(([label, value]) => <article className="home-metric-card" key={label}><span>{label}</span><strong>{value}</strong></article>)}</div>
-                        <div className="home-chart-card">
-                            <div className="home-chart-heading"><div><h2>{view.title}</h2><p>{view.description}</p></div><div className="home-chart-controls" role="group" aria-label="Browse chart views"><button type="button" onClick={() => changeView(-1)} aria-label="Show previous chart view" disabled={data.views.length < 2}>‹</button><span aria-live="polite">{activeViewIndex + 1} / {data.views.length}</span><button type="button" onClick={() => changeView(1)} aria-label="Show next chart view" disabled={data.views.length < 2}>›</button></div></div>
-                            <div className="home-chart-plot"><ExampleChart exampleKey={activeExample} view={view}/></div>
-                            {view.type === "line" && <div className="home-series-legend">{(activeExample === "rainfall" ? ["Normal", "Observed"] : activeExample === "cpi" ? ["Rural", "Urban"] : ["NFHS-4", "NFHS-5"]).map((name, index) => <span key={name}><i className={`series-key series-key-${index}`}/>{name}</span>)}</div>}
-                            <p className="home-chart-insight">{view.insight || data.insight}</p>
-                            <p className="home-chart-source">Source: <a href={data.sourceUrl} target="_blank" rel="noreferrer">{data.source}</a>. Historical public data or reference thresholds, not a live feed.</p>
+                    <aside className="home-analytics-visual" aria-label="Analytical Dashboard Platform overview">
+                        <div className="home-analytics-brand">
+                            <img className="adp-logo" src="/adp-logo.svg" alt="Analytical Dashboard Platform" />
+                            <img className="cdac-logo" src="/cdac-logo.png" alt="C-DAC" />
                         </div>
-                    </section>
-                </section>
-
-                <section className="home-data-example" id="home-data-example" aria-labelledby="home-data-heading">
-                    <div className="home-data-heading"><div><p className="home-section-kicker">PUBLIC DATA EXAMPLE</p><h2 id="home-data-heading">{({ rainfall: "Explore the rainfall data", cpi: "Explore consumer price data", market: "Explore market performance", education: "Explore education statistics", health: "Explore health indicators", aqi: "Explore air quality categories" })[activeExample]}</h2></div><p>{data.measure} · {data.period}</p></div>
-                    <div className="home-data-table-wrap"><table className="home-data-table"><thead><tr>{data.columns.map((column) => <th scope="col" key={column}>{column}</th>)}</tr></thead><tbody>{data.rows.map((row, i) => <tr key={`${activeExample}-${i}`}>{row.map((cell, j) => j === 0 ? <th scope="row" key={j}>{cell}</th> : <td key={j}>{cell}</td>)}</tr>)}</tbody></table></div>
-                    <div className="home-data-context" aria-label="Dataset context"><div><strong>Dataset status</strong><span>{data.status}</span></div><div><strong>Period covered</strong><span>{data.period}</span></div><div><strong>Measure</strong><span>{data.measure}</span></div><div><strong>Data source</strong><span>{data.source.split(",")[0]}</span></div></div>
-                </section>
-
-                <section className="home-topics" id="home-topics" aria-labelledby="home-topics-heading">
-                    <div className="home-section-heading"><div><p className="home-section-kicker">PUBLIC EXAMPLES</p><h2 id="home-topics-heading">Data topics and examples</h2></div><p>Choose a subject to see its example, chart, summary values, source, and data table.</p></div>
-                    <div className="home-topic-grid">{topicCards.map((card) => <article key={card.key} className={`home-topic-card${activeExample === card.key ? " is-selected" : ""}`} role="button" tabIndex="0" aria-pressed={activeExample === card.key} onClick={() => selectExample(card.key)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectExample(card.key); } }}><span className="home-topic-category">{card.category}</span><h3>{card.title}</h3><p><strong>Measures:</strong> {card.measures}</p><p className="home-topic-example"><strong>Example:</strong> {card.example}</p><a href={card.link} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()}>{card.linkText}</a></article>)}</div>
+                        <div className="home-analytics-heading">
+                            <div>
+                                <span>Analytics overview</span>
+                                <strong>Insights at a glance</strong>
+                            </div>
+                        </div>
+                        <div className="home-mini-metrics">
+                            <div><span>Records</span><strong>24.8K</strong></div>
+                            <div><span>Quality</span><strong>96%</strong></div>
+                        </div>
+                        <svg className="home-mini-chart" viewBox="0 0 480 210" role="img" aria-label="Dashboard mini line graph showing an upward trend">
+                            <g className="home-mini-grid">
+                                <path d="M44 30H460M44 75H460M44 120H460M44 165H460"/>
+                            </g>
+                            <path className="home-mini-area" d="M44 165 L104 142 L164 151 L224 103 L284 118 L344 67 L404 82 L460 38 L460 165 Z"/>
+                            <path className="home-mini-line" d="M44 165 L104 142 L164 151 L224 103 L284 118 L344 67 L404 82 L460 38"/>
+                            {[["44","165"],["104","142"],["164","151"],["224","103"],["284","118"],["344","67"],["404","82"],["460","38"]].map(([cx,cy]) => (
+                                <circle className="home-mini-point" key={`${cx}-${cy}`} cx={cx} cy={cy} r="5"/>
+                            ))}
+                            <g className="home-mini-labels">
+                                <text x="44" y="197">Jan</text><text x="104" y="197">Feb</text><text x="164" y="197">Mar</text><text x="224" y="197">Apr</text>
+                                <text x="284" y="197">May</text><text x="344" y="197">Jun</text><text x="404" y="197">Jul</text><text x="460" y="197">Aug</text>
+                            </g>
+                        </svg>
+                    </aside>
                 </section>
 
                 <section className="home-open-datasets" id="open-datasets" aria-labelledby="open-datasets-heading">
@@ -345,16 +325,44 @@ function Home() {
                     <div className="home-open-datasets-wrap"><table className="home-open-datasets-table"><thead><tr><th scope="col">Area</th><th scope="col">Dataset</th><th scope="col">Example analysis</th><th scope="col">Source</th></tr></thead><tbody>{openDatasetExamples.map(([area, name, use, id]) => <tr key={id}><td>{area}</td><th scope="row">{name}</th><td>{use}</td><td><a href={`https://archive.ics.uci.edu/dataset/${id}/${encodeURIComponent(name.toLowerCase().replace(/[’()]/g, "").replace(/[^a-z0-9]+/g, "+").replace(/\++/g, "+").replace(/^\+|\+$/g, ""))}`} target="_blank" rel="noreferrer">UCI page ↗</a></td></tr>)}</tbody></table></div>
                 </section>
 
-                <section className="home-workflow" id="workflow" aria-labelledby="workflow-heading">
-                    <div className="home-section-heading"><div><p className="home-section-kicker">ONE CONNECTED WORKFLOW</p><h2 id="workflow-heading">From data to a clear result.</h2></div><p>Keep the data, analysis, and explanation connected as you move from a file to a finding.</p></div>
-                    <div className="home-workflow-grid"><article className="home-workflow-tile"><span>01 · PREPARE</span><h3>Check the data before analysis</h3><p>Review column names and value types. Look for missing entries, duplicate rows, inconsistent units, or date formats.</p><small><strong>Keep:</strong> the source, covered dates, geographic scope and a note about any corrections.</small></article><article className="home-workflow-tile"><span>02 · ANALYZE</span><h3>Explore a clear question</h3><p>Compare groups or periods, inspect unusual values, and choose a chart that fits the question and the kind of measure.</p><small><strong>Check:</strong> labels, scales, units, sample size and whether comparisons use the same definitions.</small></article><article className="home-workflow-tile"><span>03 · PRESENT</span><h3>Make the finding understandable</h3><p>Build a dashboard or report that gives readers the result and enough context to interpret it correctly.</p><small><strong>Include:</strong> a descriptive title, source, time period, units, key values and a concise takeaway.</small></article></div>
-                </section>
-
-                <section className="home-guides" id="home-guides" aria-labelledby="home-guides-heading"><div className="home-section-heading"><div><p className="home-section-kicker">GOOD ANALYSIS PRACTICE</p><h2 id="home-guides-heading">How to use an example responsibly</h2></div></div><div className="home-topic-grid home-guide-grid"><article className="home-guide-card"><span>VERIFY</span><h3>Check the source and period</h3><p>Confirm who published the data, which dates and locations it covers, and when it was last updated.</p></article><article className="home-guide-card"><span>COMPARE</span><h3>Use matching measures</h3><p>Compare like with like. Keep units, geographic scope and time intervals consistent across the chart.</p></article><article className="home-guide-card"><span>EXPLAIN</span><h3>Show values behind the trend</h3><p>Pair a chart with the underlying table, define the baseline and state what the data cannot tell you.</p></article></div></section>
-
                 <section className="home-faq" id="home-help" aria-labelledby="home-faq-heading"><div className="home-section-heading"><div><p className="home-section-kicker">HELP &amp; SUPPORT</p><h2 id="home-faq-heading">Frequently asked questions</h2></div><p>Practical answers about data, charts, and preparing a report.</p></div><div className="home-faq-list"><details open><summary>What kind of dataset can I analyze?</summary><p>A structured table is easiest to work with: one row per observation and one column per measure or category. Check the upload screen for file formats supported by the current build.</p></details><details><summary>How can I tell whether datasets can be compared?</summary><p>Check that they use compatible definitions, units, date ranges, and geographic coverage. If a measure or collection method changed, note that before interpreting the difference.</p></details><details><summary>What should I check before interpreting a chart?</summary><p>Read its title, axis labels, units, period, and comparison baseline. Then check the source and whether missing values or changes in coverage could affect the pattern.</p></details><details><summary>Does a trend explain what caused it?</summary><p>No. A chart can show that values changed or moved together; it does not by itself establish why. Describe the observed pattern and avoid claiming a cause without supporting evidence.</p></details></div></section>
             </div>
         </div>
+    );
+}
+
+export function PublicDataExample() {
+    const { exampleKey } = useParams();
+    const data = examples[exampleKey];
+    if (!data) return <main className="public-data-page"><h1>Data example not found</h1><Link to="/public-examples">Browse public data</Link></main>;
+
+    return (
+        <main className="public-data-page">
+            <Link className="public-data-back" to="/public-examples">← Back to public data</Link>
+            <header className="public-data-header">
+                <p className="home-section-kicker">EXPLORE A REAL EXAMPLE</p>
+                <h1>{data.title}</h1>
+                <p>{data.period} · {data.measure}</p>
+                <span className="public-data-status">{data.status}</span>
+            </header>
+            <section className="home-metric-grid" aria-label="Example summary">
+                {data.summary.map(([label, value]) => <article className="home-metric-card" key={label}><span>{label}</span><strong>{value}</strong></article>)}
+            </section>
+            <section className="public-data-chart-grid" aria-label="Example charts">
+                {data.views.map((view) => (
+                    <article className="home-chart-card" key={view.plot}>
+                        <div className="home-chart-heading"><div><h2>{view.title}</h2><p>{view.description}</p></div></div>
+                        <div className="home-chart-plot"><ExampleChart exampleKey={exampleKey} view={view}/></div>
+                        <p className="home-chart-insight">{view.insight || data.insight}</p>
+                    </article>
+                ))}
+            </section>
+            <section className="home-data-example" aria-labelledby="public-data-table-heading">
+                <div className="home-data-heading"><div><p className="home-section-kicker">UNDERLYING DATA</p><h2 id="public-data-table-heading">{data.title} data</h2></div></div>
+                <div className="home-data-table-wrap"><table className="home-data-table"><thead><tr>{data.columns.map((column) => <th scope="col" key={column}>{column}</th>)}</tr></thead><tbody>{data.rows.map((row, i) => <tr key={i}>{row.map((cell, j) => j === 0 ? <th scope="row" key={j}>{cell}</th> : <td key={j}>{cell}</td>)}</tr>)}</tbody></table></div>
+            </section>
+            <p className="home-chart-source">Source: <a href={data.sourceUrl} target="_blank" rel="noreferrer">{data.source}</a>. Historical public data or reference thresholds, not a live feed.</p>
+        </main>
     );
 }
 

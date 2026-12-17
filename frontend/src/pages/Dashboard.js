@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { analyzeDatasetInBackground } from "../api/analysis";
 import { API_BASE_URL, apiRequest } from "../api/client";
 import { runAnalysisJob } from "../api/analysis";
+import DatasetUploadModal from "../components/DatasetUploadModal";
 
 const DASHBOARD_WIDGETS = [
     { id: "custom-chart", label: "Custom X/Y chart" },
@@ -264,6 +265,27 @@ function HistogramChart({ column }) {
             </div>
             <div className="dataset-histogram-axis"><span>{formatValue(bins[0].start)}</span><span>{formatValue(bins[bins.length - 1].end)}</span></div>
             <p className="dataset-chart-caption">Each bar counts records in a numeric range. Taller bars show ranges that occur more often.</p>
+        </div>
+    );
+}
+
+function NumericProfileChart({ column }) {
+    const statistics = column?.statistics || {};
+    const items = [
+        ["Minimum", statistics.minimum],
+        ["Maximum", statistics.maximum],
+        ["Mean", statistics.mean],
+        ["Median", statistics.median],
+    ];
+
+    return (
+        <div className="numeric-profile-chart" role="img" aria-label={`Numeric summary for ${column.name}`}>
+            {items.map(([label, value]) => (
+                <div className="numeric-profile-stat" key={label}>
+                    <span>{label}</span>
+                    <strong>{value === undefined || value === null ? "—" : formatValue(value)}</strong>
+                </div>
+            ))}
         </div>
     );
 }
@@ -596,6 +618,7 @@ function FolderDashboard({ datasetIds, location }) {
     const [datasets, setDatasets] = useState([]);
     const [analyses, setAnalyses] = useState({});
     const [qualityIssues, setQualityIssues] = useState({});
+    const [isUploadOpen, setIsUploadOpen] = useState(false);
     const [loadErrors, setLoadErrors] = useState({});
     const [isLoading, setIsLoading] = useState(true);
     const [isGenerating, setIsGenerating] = useState(false);
@@ -715,9 +738,7 @@ function FolderDashboard({ datasetIds, location }) {
             <aside className="workspace-sidebar" aria-label="Dashboard sections">
                 <Link className="workspace-nav-link" to="/">Home</Link>
                 <Link className="workspace-nav-link active" to="/dashboard" aria-current="page">Dashboard</Link>
-                <Link className="workspace-nav-link" to="/upload">Upload data</Link>
-                <Link className="workspace-nav-link" to="/reports">Reports</Link>
-                <Link className="workspace-nav-link" to="/quality">Quality checks</Link>
+                <button className="workspace-nav-link workspace-nav-button" type="button" onClick={() => setIsUploadOpen(true)}>Upload data</button>
                 <Link className="workspace-nav-link" to="/settings">Settings</Link>
             </aside>
             <section className="workspace-main folder-dashboard-main">
@@ -728,7 +749,7 @@ function FolderDashboard({ datasetIds, location }) {
                         <p className="workspace-subtitle">{datasets.length} uploaded files.</p>
                     </div>
                     <div className="workspace-actions">
-                        <Link className="workspace-analysis-button" to="/upload">Upload another folder</Link>
+                        <button className="workspace-analysis-button" type="button" onClick={() => setIsUploadOpen(true)}>Upload another folder</button>
                         {analyzedDatasets.length > 0 && <button className="workspace-analysis-button" type="button" onClick={() => window.print()}>Print / save dashboard</button>}
                         <button className="workspace-primary-button" type="button" onClick={generateAllDashboards} disabled={isLoading || isGenerating || !datasets.length}>
                             {needsGeneration ? `Generate dashboard for all ${datasets.length} files` : "Regenerate all dashboards"}
@@ -814,6 +835,7 @@ function FolderDashboard({ datasetIds, location }) {
                     {!isLoading && !datasets.length && <p className="dataset-chart-empty">No files from this folder are available. Upload the folder again to start a dashboard.</p>}
                 </div>
             </section>
+            <DatasetUploadModal open={isUploadOpen} onClose={() => setIsUploadOpen(false)} />
         </main>
     );
 }
@@ -884,10 +906,10 @@ function ManualChartPreview({ chart }) {
 
 function SingleDatasetDashboard() {
     const location = useLocation();
-    const navigate = useNavigate();
     const preferredDatasetId = location.state?.datasetId
         || new URLSearchParams(location.search).get("datasets")?.split(",")[0];
     const [datasets, setDatasets] = useState([]);
+    const [accountName, setAccountName] = useState("");
     const [reports, setReports] = useState([]);
     const [dashboardExports, setDashboardExports] = useState([]);
     const [datasetFilter, setDatasetFilter] = useState("all");
@@ -911,6 +933,7 @@ function SingleDatasetDashboard() {
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState("");
     const [refreshKey, setRefreshKey] = useState(0);
+    const [isUploadOpen, setIsUploadOpen] = useState(false);
     const [analysisFilters, setAnalysisFilters] = useState({});
     const [filterMessage, setFilterMessage] = useState("");
     const [isApplyingFilters, setIsApplyingFilters] = useState(false);
@@ -947,20 +970,11 @@ function SingleDatasetDashboard() {
                     apiRequest("/api/dashboard/templates", { token }).catch(() => []),
                 ]);
                 if (!isCurrent) return;
-                const localFolderGroups = JSON.parse(window.localStorage.getItem("adp-folder-groups") || "[]");
-                const localFolderByDataset = new Map(
-                    localFolderGroups.flatMap((group) => (group.dataset_ids || []).map((id) => [String(id), group])),
-                );
-                setDatasets(result.map((item) => {
-                    if (item.folder_id) return item;
-                    const localFolder = localFolderByDataset.get(String(item.id));
-                    return localFolder
-                        ? { ...item, folder_id: localFolder.id, folder_name: localFolder.name }
-                        : item;
-                }));
+                setDatasets(result);
                 setReports(reportRows);
                 setDashboardExports(exportRows);
                 setDashboardTemplates(templates);
+                setAccountName(settings.full_name || settings.username || "there");
                 setAnalysisView(settings.dashboard_analysis_view);
                 setTimeRange(settings.dashboard_time_range);
 
@@ -1061,16 +1075,6 @@ function SingleDatasetDashboard() {
         const since = Date.now() - days * 24 * 60 * 60 * 1000;
         return datasets.filter((item) => new Date(item.created_at).getTime() >= since);
     }, [datasets, timeRange]);
-
-    const folderGroups = useMemo(() => {
-        const groups = new Map();
-        datasets.filter((item) => item.folder_id).forEach((item) => {
-            const current = groups.get(item.folder_id) || { id: item.folder_id, name: item.folder_name || "Uploaded folder", datasets: [] };
-            current.datasets.push(item);
-            groups.set(item.folder_id, current);
-        });
-        return [...groups.values()];
-    }, [datasets]);
 
     useEffect(() => {
         if (datasetFilter !== "all" && !visibleDatasets.some((item) => String(item.id) === datasetFilter)) {
@@ -1179,6 +1183,7 @@ function SingleDatasetDashboard() {
         ? Math.round(((analysisCells - analysis.results.missing_cells) / analysisCells) * 100)
         : null;
     const targetSummary = analysis?.results?.target || null;
+    const classificationModel = analysis?.results?.classification_model || null;
     const segmentCharts = analysis?.results?.segment_charts || [];
     const classFeatureCharts = analysis?.results?.class_feature_charts || [];
     const measureSummary = analysis?.results?.measure_summary || null;
@@ -1593,9 +1598,7 @@ function SingleDatasetDashboard() {
                 <div className="workspace-sidebar-header"><button className="workspace-hide-control" type="button" aria-label="Hide workspace" aria-expanded={isWorkspaceOpen} onClick={() => setIsWorkspaceOpen(false)}>☰</button></div>
                 <Link className="workspace-nav-link" to="/">Home</Link>
                 <Link className="workspace-nav-link active" to="/dashboard" aria-current="page">Dashboard</Link>
-                <Link className="workspace-nav-link" to="/upload">Upload data</Link>
-                <Link className="workspace-nav-link" to="/reports">Reports</Link>
-                <Link className="workspace-nav-link" to="/quality">Quality checks</Link>
+                <button className="workspace-nav-link workspace-nav-button" type="button" onClick={() => setIsUploadOpen(true)}>Upload data</button>
                 <div className="workspace-download-menu">
                     <button className="workspace-nav-link" type="button" aria-expanded={isDownloadOpen} onClick={() => setIsDownloadOpen((open) => !open)}>Downloads</button>
                     {isDownloadOpen && <div className="workspace-download-dropdown">
@@ -1623,12 +1626,10 @@ function SingleDatasetDashboard() {
                                 ))}
                             </div>
                         )}
-                        <Link to="/reports" role="menuitem" onClick={() => setIsDownloadOpen(false)}>View and download reports</Link>
                         {downloadMessage && <span className="workspace-download-status" role="status">{downloadMessage}</span>}
                     </div>}
                 </div>
                 <div className="workspace-sidebar-divider" />
-                <Link className="workspace-nav-link" to="/help">Help centre</Link>
                 <Link className="workspace-nav-link" to="/dashboard/settings">Settings</Link>
                 <div className="workspace-sidebar-footer"><span className="workspace-nav-label"><strong>Ready for your data</strong><small>Upload a file to begin</small></span></div>
             </aside>
@@ -1636,29 +1637,35 @@ function SingleDatasetDashboard() {
 
             <section className="workspace-main">
                 <div className="workspace-topbar">
-                    <div><p className="dashboard-eyebrow">ANALYTICAL DASHBOARD</p><h1>{layoutDraft?.title || dataset?.name || "Start with your data"}</h1><p className="workspace-subtitle">{analysis ? "Explore the dataset through charts and visual summaries." : "Upload a dataset to generate charts, quality insights, and a report from your data."}</p></div>
+                    <div className="workspace-heading-copy">
+                        <nav className="workspace-breadcrumb" aria-label="Breadcrumb">
+                            <ol>
+                                <li><Link className="workspace-breadcrumb-greeting" to="/"><strong>Hello</strong></Link></li>
+                                <li aria-current="page"><strong>Welcome, {accountName || "there"}</strong></li>
+                            </ol>
+                        </nav>
+                        <div className="workspace-title-row">
+                            <div>
+                                <p className="dashboard-eyebrow">DATA WORKSPACE</p>
+                                <h1>{layoutDraft?.title || dataset?.name || "Start with your data"}</h1>
+                            </div>
+                            <span className={`workspace-status-pill${error ? " is-error" : isLoading ? " is-loading" : ""}`}>
+                                <span aria-hidden="true" />
+                                {error ? "Data needs attention" : isLoading ? "Refreshing data" : dataset ? "Dataset selected" : "Workspace ready"}
+                            </span>
+                        </div>
+                        {analysis && <p className="workspace-subtitle">{`${formatValue(analysis.results.row_count)} rows · ${analysis.results.column_count} columns · analyzed ${new Date(analysis.created_at).toLocaleString()}`}</p>}
+                    </div>
                     <div className="workspace-actions">
-                        <button className="workspace-analysis-button" type="button" onClick={() => { setLayoutDraft(dashboardLayout || defaultLayout(dataset?.name)); setIsEditingDashboard(true); }} disabled={!dataset}>Customize</button>
                         {analysis && <button className="workspace-analysis-button" type="button" onClick={() => window.print()}>Export visual PDF</button>}
                         <button className="workspace-analysis-button" type="button" onClick={runAnalysis} disabled={isAnalyzing || datasetFilter === "all"}>{analysis ? "Regenerate dashboard" : "Generate dashboard"}</button>
-                        <Link className="workspace-primary-button" to="/upload">Upload dataset</Link>
+                        <button className="workspace-primary-button" type="button" onClick={() => setIsUploadOpen(true)}>Upload dataset</button>
                     </div>
                 </div>
 
                 <div className="workspace-filterbar workspace-filterbar-expanded dashboard-filterbar" aria-label="Dashboard filters">
-                    <label id="dataset-filter">Dataset or folder<select aria-label="Dataset" value={datasetFilter} onChange={(event) => {
-                        const value = event.target.value;
-                        if (value.startsWith("folder:")) {
-                            const group = folderGroups.find((item) => `folder:${item.id}` === value);
-                            const ids = group ? group.datasets.map((item) => item.id) : visibleDatasets.map((item) => item.id);
-                            if (ids.length) navigate(`/dashboard?datasets=${ids.join(",")}&folder=1`);
-                            return;
-                        }
-                        setDatasetFilter(value);
-                    }} disabled={isLoading}>
+                    <label id="dataset-filter">Dataset<select aria-label="Dataset" value={datasetFilter} onChange={(event) => setDatasetFilter(event.target.value)} disabled={isLoading}>
                         <option value="all">All uploaded datasets</option>
-                        {visibleDatasets.length > 1 && <option value="folder:all">📁 All uploaded files ({visibleDatasets.length})</option>}
-                        {folderGroups.map((group) => <option value={`folder:${group.id}`} key={`folder-${group.id}`}>📁 {group.name} ({group.datasets.length} files)</option>)}
                         {visibleDatasets.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
                     </select></label>
                     <label>Analysis view<select aria-label="Analysis view" value={analysisView} onChange={(event) => setAnalysisView(event.target.value)}>
@@ -1845,6 +1852,18 @@ function SingleDatasetDashboard() {
                         <button type="button" className="workspace-analysis-button" onClick={saveDashboardTemplate} disabled={!templateName.trim()}>Save as template</button>
                         {dashboardTemplates.map((template) => <button type="button" className="dashboard-template-delete" key={template.id} onClick={() => deleteDashboardTemplate(template.id)} aria-label={`Delete ${template.name}`}>Delete {template.name}</button>)}
                         <button type="button" className="report-preview-close" onClick={cancelDashboardEdit} disabled={isSavingDashboard}>Cancel</button>
+                    </div>
+                </section>}
+
+                {analysis && classificationModel?.available && <section className="classification-dashboard" aria-label="Machine learning classification results">
+                    <div className="classification-dashboard-heading"><div><p className="dashboard-eyebrow">BACKEND MACHINE-LEARNING RESULT</p><h2>Classification results</h2><p>Target: <strong>{formatColumnName(classificationModel.target_column)}</strong>. Metrics are calculated on a held-out test set by the backend.</p></div></div>
+                    <div className="classification-metric-grid">
+                        {[['Accuracy', classificationModel.accuracy], ['Precision', classificationModel.precision_weighted], ['Recall', classificationModel.recall_weighted]].map(([label, value]) => <article key={label}><span>{label}</span><strong>{(Number(value) * 100).toFixed(1)}%</strong><small>Weighted test-set score</small></article>)}
+                        <article><span>Test records</span><strong>{formatValue(classificationModel.test_records)}</strong><small>{formatValue(classificationModel.train_records)} used for training</small></article>
+                    </div>
+                    <div className="classification-detail-grid">
+                        <article className="classification-card"><h3>Confusion matrix</h3><p>Rows are actual classes; columns are predicted classes.</p><div className="classification-table-wrap"><table className="classification-table"><thead><tr><th>Actual \ Predicted</th>{classificationModel.classes.map((label) => <th key={label}>{label}</th>)}</tr></thead><tbody>{classificationModel.confusion_matrix.map((row, rowIndex) => <tr key={classificationModel.classes[rowIndex]}><th>{classificationModel.classes[rowIndex]}</th>{row.map((value, columnIndex) => <td key={`${rowIndex}-${columnIndex}`}>{value}</td>)}</tr>)}</tbody></table></div></article>
+                        <article className="classification-card"><h3>Feature importance</h3><p>Relative contribution used by the backend model.</p><div className="classification-importance-list">{classificationModel.feature_importance.map((item) => <div className="classification-importance-row" key={item.column}><span title={item.column}>{formatColumnName(item.column)}</span><span className="classification-importance-track"><span style={{ width: `${Math.max(2, item.importance * 100)}%` }} /></span><strong>{(item.importance * 100).toFixed(1)}%</strong></div>)}</div></article>
                     </div>
                 </section>}
 
@@ -2263,13 +2282,6 @@ function SingleDatasetDashboard() {
                     </section>
                 ) : (
                     <div className="workspace-content-grid">
-                        <article className="dashboard-panel dataset-empty-panel">
-                            <h2>{dataset ? "Your dataset is ready" : "Your dashboard is ready"}</h2>
-                            <p>{dataset ? `${dataset.name} is uploaded. Generate a dashboard to create charts, column insights, and quality findings.` : "Upload a dataset, then choose Generate dashboard to create charts and quality insights from your data."}</p>
-                            {dataset
-                                ? <button className="workspace-primary-button" type="button" onClick={runAnalysis} disabled={isAnalyzing}>Generate dashboard</button>
-                                : <Link className="workspace-primary-button" to="/upload">Upload dataset</Link>}
-                        </article>
                         {analysisView === "overview" && <article className="dashboard-panel dataset-insight-panel">
                             <div className="panel-heading"><div><h2>Recent activity</h2><p>Your generated dashboards and reports will appear here.</p></div><Link to="/reports" className="panel-link">View reports</Link></div>
                             <p>{reports.length ? `${reports.length} report${reports.length === 1 ? "" : "s"} available.` : "Your first report will appear here after analysis."}</p>
@@ -2277,6 +2289,7 @@ function SingleDatasetDashboard() {
                     </div>
                 )}
             </section>
+            <DatasetUploadModal open={isUploadOpen} onClose={() => setIsUploadOpen(false)} />
         </main>
     );
 }

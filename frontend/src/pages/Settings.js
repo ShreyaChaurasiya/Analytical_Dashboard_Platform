@@ -11,13 +11,12 @@ const defaults = {
     organization: "",
     job_title: "",
     account_status: "",
+    profile_picture: null,
     account_created_at: null,
     theme: "light",
     text_size: "default",
     contrast_mode: "standard",
     reduce_motion: false,
-    default_landing_page: "dashboard",
-    home_featured_sample: "rainfall",
     dashboard_default_dataset_id: null,
     dashboard_analysis_view: "overview",
     dashboard_time_range: "all",
@@ -36,6 +35,7 @@ const profileDefaults = {
     phone: "",
     organization: "",
     job_title: "",
+    profile_picture: null,
 };
 
 const emailChangeDefaults = {
@@ -111,6 +111,7 @@ function Settings({ scope = "account" }) {
                     phone: loadedSettings.phone || "",
                     organization: loadedSettings.organization || "",
                     job_title: loadedSettings.job_title || "",
+                    profile_picture: loadedSettings.profile_picture || null,
                 });
                 setDatasets(datasetRows);
             })
@@ -148,8 +149,6 @@ function Settings({ scope = "account" }) {
             "text_size",
             "contrast_mode",
             "reduce_motion",
-            "default_landing_page",
-            "home_featured_sample",
         ];
         const changes = Object.fromEntries(fields.map((field) => [field, settings[field]]));
 
@@ -188,6 +187,7 @@ function Settings({ scope = "account" }) {
                 phone: result.phone,
                 organization: result.organization || "",
                 job_title: result.job_title || "",
+                profile_picture: result.profile_picture || null,
             });
             window.dispatchEvent(new CustomEvent("adp-settings-changed", { detail: result }));
             setMessage("Your account details have been saved.");
@@ -196,6 +196,27 @@ function Settings({ scope = "account" }) {
         } finally {
             setIsSavingProfile(false);
         }
+    };
+
+    const updateProfilePicture = (event) => {
+        const file = event.target.files?.[0];
+        if (!file) return;
+        if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+            setError("Choose a PNG, JPEG, or WebP image.");
+            event.target.value = "";
+            return;
+        }
+        if (file.size > 750 * 1024) {
+            setError("Profile pictures must be smaller than 750 KB.");
+            event.target.value = "";
+            return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+            setProfile((current) => ({ ...current, profile_picture: reader.result }));
+            setError("");
+        };
+        reader.readAsDataURL(file);
     };
 
     const startEmailChange = async (event) => {
@@ -336,6 +357,23 @@ function Settings({ scope = "account" }) {
                     </p>
                 </header>
 
+                {!isDashboardSettings && (
+                    <section className="settings-profile-banner" aria-label="Account summary">
+                        {profile.profile_picture ? (
+                            <img className="settings-avatar settings-avatar-image" src={profile.profile_picture} alt="" />
+                        ) : (
+                            <div className="settings-avatar" aria-hidden="true">
+                                {(profile.full_name || "A").trim().charAt(0).toUpperCase()}
+                            </div>
+                        )}
+                        <div className="settings-profile-identity">
+                            <strong>{profile.full_name || "Your account"}</strong>
+                            <span>{settings.email || "Add your account details below"}</span>
+                        </div>
+                        <span className="settings-status-badge">{settings.account_status || "Active"}</span>
+                    </section>
+                )}
+
                 <nav className="settings-scope-nav" aria-label="Settings sections">
                     <Link
                         to="/settings"
@@ -415,6 +453,28 @@ function Settings({ scope = "account" }) {
                                     <p>Update your contact and organization details. Your user ID is assigned by the platform.</p>
                                 </div>
                                 <form className="settings-profile-form" onSubmit={saveProfile}>
+                                    <div className="settings-picture-field">
+                                        <div className="settings-picture-preview">
+                                            {profile.profile_picture ? (
+                                                <img src={profile.profile_picture} alt="Profile preview" />
+                                            ) : (
+                                                <span aria-hidden="true">{(profile.full_name || "A").trim().charAt(0).toUpperCase()}</span>
+                                            )}
+                                        </div>
+                                        <div>
+                                            <strong>Profile picture</strong>
+                                            <p>Use a PNG, JPEG, or WebP image up to 750 KB.</p>
+                                            <label className="settings-secondary-button settings-file-button">
+                                                Choose image
+                                                <input type="file" accept="image/png,image/jpeg,image/webp" onChange={updateProfilePicture} />
+                                            </label>
+                                            {profile.profile_picture && (
+                                                <button className="settings-text-button" type="button" onClick={() => setProfile((current) => ({ ...current, profile_picture: null }))}>
+                                                    Remove picture
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
                                     <label className="settings-field">
                                         Full name
                                         <input name="full_name" value={profile.full_name} maxLength={120} required onChange={(event) => setProfile((current) => ({ ...current, full_name: event.target.value }))} />
@@ -576,36 +636,6 @@ function Settings({ scope = "account" }) {
                                         }}
                                     />
                                     <span><strong>Reduce motion</strong><small>Limit decorative transitions and animations.</small></span>
-                                </label>
-                            </section>
-                            <section className="settings-card" id="settings-preferences" aria-labelledby="landing-preferences-heading">
-                                <div className="settings-card-heading">
-                                    <h2 id="landing-preferences-heading">Starting page</h2>
-                                    <p>Choose the first page to open after you sign in.</p>
-                                </div>
-                                <label className="settings-field">
-                                    After sign-in, open
-                                    <select name="default_landing_page" value={settings.default_landing_page} onChange={updateField}>
-                                        <option value="home">Home</option>
-                                        <option value="dashboard">Dashboard</option>
-                                    </select>
-                                </label>
-                            </section>
-                            <section className="settings-card" aria-labelledby="home-preferences-heading">
-                                <div className="settings-card-heading">
-                                    <h2 id="home-preferences-heading">Home page</h2>
-                                    <p>Pick the public-data example shown first on Home. The sample is historical and is not a live government feed.</p>
-                                </div>
-                                <label className="settings-field">
-                                    Featured example
-                                    <select name="home_featured_sample" value={settings.home_featured_sample} onChange={updateField}>
-                                        <option value="rainfall">India rainfall · IMD</option>
-                                        <option value="cpi">Consumer prices · MoSPI</option>
-                                        <option value="market">Market returns · NSE Indices</option>
-                                        <option value="education">Education statistics · UDISE+</option>
-                                        <option value="health">Health indicators · NFHS</option>
-                                        <option value="aqi">Air quality · CPCB</option>
-                                    </select>
                                 </label>
                             </section>
                             <section className="settings-card" id="settings-privacy" aria-labelledby="privacy-data-heading">

@@ -11,7 +11,6 @@ function PrimarySidebar({
         { label: "Home", to: "/", end: true },
         { label: "Dashboard", to: "/dashboard" },
         { label: "About", to: "/about" },
-        { label: "Help", to: "/help" },
         ...(includeSettings ? [{ label: "Settings", to: "/settings" }] : []),
     ];
 

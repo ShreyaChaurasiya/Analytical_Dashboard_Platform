@@ -21,7 +21,7 @@ from app.services.analysis_service import (
     filter_dataframe,
 )
 from app.services.dataset_service import get_owned_dataset, latest_version
-from app.services.job_service import create_job, mark_finished
+from app.services.job_service import create_job
 from app.services.storage_service import get_dataset_file_path
 from app.services.validation_service import load_dataset_dataframe
 from app.workers.tasks import process_analysis_job
@@ -103,16 +103,14 @@ def start_analysis(
         )
         job.celery_task_id = queued_task.id
         db.commit()
-    except Exception as error:
+    except Exception:
         db.rollback()
-        failed_job = db.get(Job, job.id)
-        if failed_job is not None:
-            mark_finished(db, failed_job, error="The background processing service is unavailable.")
-        logger.exception("Could not queue analysis job %s.", job.id)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="The background analysis service is unavailable. Start Redis and the worker, then retry.",
-        ) from error
+        logger.warning(
+            "Redis/Celery unavailable for analysis job %s; running the backend pipeline locally.",
+            job.id,
+            exc_info=True,
+        )
+        process_analysis_job.apply(args=[job.id], task_id=job.celery_task_id)
     db.refresh(job)
     return JobResponse.model_validate(job)
 

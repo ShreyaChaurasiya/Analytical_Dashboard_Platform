@@ -4,17 +4,17 @@ import { apiRequest } from "../api/client";
 
 function Header({ variant = "app" }) {
     const navigate = useNavigate();
-    const navigationLinks = [
-        { label: "Home", to: "/", end: true },
-        { label: "Dashboard", to: "/dashboard" },
-        { label: "About", to: "/about" },
-        { label: "Help", to: "/help" },
-        ...(variant === "app" ? [{ label: "Settings", to: "/settings" }] : []),
-    ];
     const [isAuthenticated, setIsAuthenticated] = useState(() => {
         try { return Boolean(window.localStorage.getItem("adp-access-token") || window.localStorage.getItem("adp-refresh-token")); }
         catch { return false; }
     });
+    const navigationLinks = [
+        { label: "Home", to: "/", end: true },
+        ...(isAuthenticated ? [{ label: "Public data", to: "/public-examples" }] : []),
+        { label: "Dashboard", to: "/dashboard" },
+        { label: "About", to: "/about" },
+        ...(variant === "app" && isAuthenticated ? [{ label: "Settings", to: "/settings" }] : []),
+    ];
     const [settingsError, setSettingsError] = useState("");
     const [textSize, setTextSize] = useState(() => {
         try { return window.localStorage.getItem("adp-text-size") || "default"; }
@@ -143,24 +143,12 @@ function Header({ variant = "app" }) {
 
             <div className="site-header-main">
                 <Link to="/" className="site-brand">
+                    <img className="site-brand-logo" src="/adp-logo.svg" alt="" />
                     <span className="site-brand-text">
                         <strong>Analytical Dashboard Platform</strong>
                         <small>Centre for Development of Advanced Computing (C-DAC), Delhi</small>
                     </span>
                 </Link>
-
-                <nav className="site-navigation site-header-navigation" aria-label="Main navigation">
-                    {navigationLinks.map((link) => (
-                        <NavLink
-                            key={link.label}
-                            to={link.to}
-                            end={link.end}
-                            className={({ isActive }) => (isActive ? "active" : "")}
-                        >
-                            {link.label}
-                        </NavLink>
-                    ))}
-                </nav>
 
                 <div className="site-header-actions">
                     {!isAuthenticated && <Link className="site-auth-button" to="/login">Login</Link>}
@@ -172,6 +160,19 @@ function Header({ variant = "app" }) {
                 </div>
 
             </div>
+
+            <nav className="site-navigation site-header-navigation" aria-label="Main navigation">
+                {navigationLinks.map((link) => (
+                    <NavLink
+                        key={link.label}
+                        to={link.to}
+                        end={link.end}
+                        className={({ isActive }) => (isActive ? "active" : "")}
+                    >
+                        {link.label}
+                    </NavLink>
+                ))}
+            </nav>
         </header>
     );
 }
