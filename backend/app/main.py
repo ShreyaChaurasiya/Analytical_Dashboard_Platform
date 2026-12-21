@@ -1,6 +1,9 @@
+from pathlib import Path
+
+from alembic import command
+from alembic.config import Config
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import text
 
 from app.api.deps import get_current_user
 from app.api.routes.auth import router as auth_router
@@ -12,18 +15,6 @@ from app.api.routes.quality import router as quality_router
 from app.api.routes.reports import router as reports_router
 from app.api.routes.settings import router as settings_router
 from app.core.config import settings
-from app.db.session import Base, engine
-from app.models.analysis import Analysis  # noqa: F401 - registers the table model
-from app.models.dataset import Dataset  # noqa: F401 - registers the table model
-from app.models.dataset_version import DatasetVersion  # noqa: F401 - registers the table model
-from app.models.dashboard_export import DashboardExport  # noqa: F401 - registers the table model
-from app.models.email_change_challenge import EmailChangeChallenge  # noqa: F401 - registers the table model
-from app.models.login_challenge import LoginChallenge # noqa: F401 - registers the table model
-from app.models.job import Job  # noqa: F401 - registers the table model
-from app.models.password_reset_challenge import PasswordResetChallenge # noqa: F401 - registers the table model
-from app.models.quality_issue import QualityIssue  # noqa: F401 - registers the table model
-from app.models.report import Report  # noqa: F401 - registers the table model
-from app.models.user import User # noqa: F401 - registers the table model
 
 app = FastAPI(title=settings.app_name)
 
@@ -37,61 +28,10 @@ app.add_middleware(
 
 
 @app.on_event("startup")
-def create_database_tables() -> None:
-    Base.metadata.create_all(bind=engine)
-    # Keep the local development database compatible when new registration
-    # fields are added without requiring a destructive database reset.
-    with engine.begin() as connection:
-        connection.execute(
-            text(
-                "ALTER TABLE users "
-                "ADD COLUMN IF NOT EXISTS must_reset_password BOOLEAN NOT NULL DEFAULT TRUE"
-            )
-        )
-        connection.execute(
-            text(
-                "ALTER TABLE users "
-                "ADD COLUMN IF NOT EXISTS temporary_password_expires_at TIMESTAMPTZ"
-            )
-        )
-        connection.execute(
-            text(
-                "ALTER TABLE datasets "
-                "ADD COLUMN IF NOT EXISTS owner_id INTEGER "
-                "REFERENCES users(id) ON DELETE CASCADE"
-            )
-        )
-        connection.execute(
-            text("CREATE INDEX IF NOT EXISTS ix_datasets_owner_id ON datasets(owner_id)")
-        )
-        connection.execute(
-            text("ALTER TABLE datasets ADD COLUMN IF NOT EXISTS folder_id VARCHAR(80)")
-        )
-        connection.execute(
-            text("ALTER TABLE datasets ADD COLUMN IF NOT EXISTS folder_name VARCHAR(255)")
-        )
-        connection.execute(
-            text("CREATE INDEX IF NOT EXISTS ix_datasets_folder_id ON datasets(folder_id)")
-        )
-        connection.execute(
-            text(
-                "ALTER TABLE dataset_versions "
-                "ADD COLUMN IF NOT EXISTS missing_cells INTEGER"
-            )
-        )
-        connection.execute(
-            text(
-                "ALTER TABLE users "
-                "ADD COLUMN IF NOT EXISTS preferences JSON NOT NULL DEFAULT '{}'"
-            )
-        )
-        connection.execute(
-            text(
-                "ALTER TABLE jobs "
-                "ADD COLUMN IF NOT EXISTS analysis_id INTEGER "
-                "REFERENCES analyses(id) ON DELETE SET NULL"
-            )
-        )
+def upgrade_database_schema() -> None:
+    """Apply tracked schema revisions before serving requests."""
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    command.upgrade(config, "head")
 @app.get("/api/Check_Status")
 def Health():
     return {"status": "ok"}

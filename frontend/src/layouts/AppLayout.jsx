@@ -12,8 +12,9 @@ function AppLayout() {
 
     return (
         <div className={`layout${isDashboard ? " dashboard-layout" : ""}${isSettings ? " settings-layout-page" : ""}`}>
-            {!isDashboard && <Header variant="app" />}
+            <Header variant="app" />
             <div className={`site-content-shell${hasWorkspaceSidebar ? " has-workspace-sidebar" : ""}`}>
+                {isDashboard && <PrimarySidebar includeMainNavigation />}
                 {isSettings && pathname === "/settings" && (
                     <PrimarySidebar
                         includeMainNavigation={false}

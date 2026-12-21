@@ -140,7 +140,8 @@ def process_analysis_job(self, job_id: str) -> None:
         update_progress(db, job, 70)
         cleaned_dataframe = clean_dataframe(data.dataframe)
         results = analyze_dataframe(
-            cleaned_dataframe, type_overrides=data.type_overrides
+            cleaned_dataframe,
+            type_overrides={**data.type_overrides, **(dataset.column_type_overrides or {})},
         )
         results["row_count"] = data.row_count
         results["missing_cells"] = data.exact_missing_cells
@@ -149,6 +150,10 @@ def process_analysis_job(self, job_id: str) -> None:
         for column in results["columns"]:
             if column["name"] in data.exact_missing_by_column:
                 column["missing_count"] = data.exact_missing_by_column[column["name"]]
+                column["missing_percentage"] = round(
+                    data.exact_missing_by_column[column["name"]] / max(1, data.row_count) * 100,
+                    2,
+                )
 
         update_progress(db, job, 84)
         issues = _quality_issues_for_input(cleaned_dataframe, data, analysis_scope)

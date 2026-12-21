@@ -7,6 +7,7 @@ function Header({ variant = "app" }) {
     const navigationLinks = [
         { label: "Home", to: "/", end: true },
         { label: "Dashboard", to: "/dashboard" },
+        ...(variant === "app" ? [{ label: "Upload", to: "/upload" }] : []),
         { label: "About", to: "/about" },
         { label: "Help", to: "/help" },
         ...(variant === "app" ? [{ label: "Settings", to: "/settings" }] : []),

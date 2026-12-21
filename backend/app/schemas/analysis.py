@@ -1,7 +1,7 @@
 """Analysis API response shapes."""
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 class AnalysisColumn(BaseModel):
     name: str
     inferred_type: str
+    detected_type: str | None = None
     classification: str | None = None
     missing_count: int
     missing_percentage: float = 0
@@ -65,3 +66,24 @@ class ManualChartRequest(BaseModel):
     measure: str | None = Field(default=None, max_length=255)
     aggregation: str = Field(default="sum", pattern="^(sum|average|count|min|max)$")
     chart_type: str = Field(default="bar", pattern="^(bar|line|area|pie|donut|scatter|histogram)$")
+
+
+class InteractiveChartRequest(BaseModel):
+    chart_type: Literal["histogram", "bar", "line", "scatter", "donut"]
+    category_column: str | None = Field(default=None, max_length=255)
+    date_column: str | None = Field(default=None, max_length=255)
+    measure_column: str | None = Field(default=None, max_length=255)
+    x_column: str | None = Field(default=None, max_length=255)
+    y_column: str | None = Field(default=None, max_length=255)
+    aggregation: Literal["sum", "average", "count"] = "count"
+    filters: dict[str, Any] = Field(default_factory=dict)
+    exclude_missing: bool = False
+    top_n: int = Field(default=10, ge=1, le=100)
+    include_other: bool = True
+    sort_by: Literal["value", "label"] = "value"
+    sort_direction: Literal["ascending", "descending"] = "descending"
+    title: str = Field(default="", max_length=120)
+
+
+class ColumnTypeOverridesUpdate(BaseModel):
+    overrides: dict[str, Literal["numeric", "categorical", "boolean", "datetime"] | None]

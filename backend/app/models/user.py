@@ -3,7 +3,7 @@
 from datetime import date, datetime
 from enum import Enum
 
-from sqlalchemy import Boolean, Date, DateTime, Integer, JSON, String, Text, func, text
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Integer, JSON, String, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -17,6 +17,9 @@ class RegistrationStatus(str, Enum):
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint("role IN ('admin', 'analyst')", name="ck_users_role"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     account_type: Mapped[str] = mapped_column(String(20), nullable=False)
@@ -30,6 +33,9 @@ class User(Base):
     identity_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
     identity_number: Mapped[str | None] = mapped_column(String(80), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default=RegistrationStatus.PENDING.value, nullable=False)
+    role: Mapped[str] = mapped_column(
+        String(20), default="analyst", server_default="analyst", nullable=False
+    )
     username: Mapped[str | None] = mapped_column(String(80), unique=True, nullable=True)
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     must_reset_password: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

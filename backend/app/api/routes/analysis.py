@@ -12,7 +12,14 @@ from app.models.dataset import Dataset
 from app.models.job import Job
 from app.models.quality_issue import QualityIssue
 from app.models.user import User
-from app.schemas.analysis import AnalysisFilterRequest, AnalysisResponse, AnalysisResults, ManualChartRequest
+from app.schemas.analysis import (
+    AnalysisFilterRequest,
+    AnalysisResponse,
+    AnalysisResults,
+    ColumnTypeOverridesUpdate,
+    InteractiveChartRequest,
+    ManualChartRequest,
+)
 from app.schemas.job import JobResponse
 from app.services.analysis_service import (
     analyze_dataframe,
@@ -20,6 +27,7 @@ from app.services.analysis_service import (
     clean_dataframe,
     filter_dataframe,
 )
+from app.services.interactive_chart_service import build_interactive_chart_from_source
 from app.services.dataset_service import get_owned_dataset, latest_version
 from app.services.job_service import create_job, mark_finished
 from app.services.storage_service import get_dataset_file_path
@@ -41,19 +49,29 @@ def _load_dataframe(dataset: Dataset, file_path: str):
         ) from error
 
 
-def _analysis_response(db: Session, analysis: Analysis) -> AnalysisResponse:
+def _analysis_response(db: Session, analysis: Analysis, dataset: Dataset | None = None) -> AnalysisResponse:
     issue_count = db.scalar(
         select(func.count(QualityIssue.id)).where(
             QualityIssue.analysis_id == analysis.id
         )
     ) or 0
+    results = dict(analysis.results)
+    overrides = (dataset.column_type_overrides or {}) if dataset is not None else {}
+    results["columns"] = [
+        {
+            **column,
+            "detected_type": column.get("detected_type", column.get("inferred_type")),
+            "inferred_type": overrides.get(column.get("name"), column.get("inferred_type")),
+        }
+        for column in results.get("columns", [])
+    ]
     return AnalysisResponse(
         id=analysis.id,
         dataset_id=analysis.dataset_id,
         dataset_version_id=analysis.dataset_version_id,
         created_at=analysis.created_at,
         quality_issue_count=issue_count,
-        results=analysis.results,
+        results=results,
     )
 
 
@@ -189,7 +207,113 @@ def get_latest_analysis(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail="The saved analysis could not be refreshed.",
                 ) from error
-    return _analysis_response(db, analysis)
+    return _analysis_response(db, analysis, dataset)
+
+
+@router.get("/datasets/{dataset_id}/types", response_model=dict[str, str])
+def get_column_type_overrides(
+    dataset_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict[str, str]:
+    dataset = get_owned_dataset(db, dataset_id, current_user.id)
+    return dataset.column_type_overrides or {}
+
+
+@router.put("/datasets/{dataset_id}/types", response_model=dict[str, str])
+def update_column_type_overrides(
+    dataset_id: int,
+    request: ColumnTypeOverridesUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict[str, str]:
+    dataset = get_owned_dataset(db, dataset_id, current_user.id)
+    analysis = db.scalar(
+        select(Analysis)
+        .where(Analysis.dataset_id == dataset_id)
+        .order_by(Analysis.created_at.desc(), Analysis.id.desc())
+        .limit(1)
+    )
+    known_columns = {item.get("name") for item in analysis.results.get("columns", [])} if analysis else set()
+    if not known_columns:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Generate the data summary before changing column types.")
+    if not set(request.overrides).issubset(known_columns):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Choose columns from this dataset.")
+    saved_overrides = dict(dataset.column_type_overrides or {})
+    for column, inferred_type in request.overrides.items():
+        if inferred_type is None:
+            saved_overrides.pop(column, None)
+        else:
+            saved_overrides[column] = inferred_type
+    dataset.column_type_overrides = saved_overrides
+    try:
+        db.commit()
+        db.refresh(dataset)
+    except SQLAlchemyError as error:
+        db.rollback()
+        logger.exception("Could not save column type overrides for dataset %s.", dataset.id)
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The column types could not be saved.") from error
+    return dataset.column_type_overrides or {}
+
+
+@router.post("/datasets/{dataset_id}/chart-view", response_model=dict)
+def create_chart_view(
+    dataset_id: int,
+    request: InteractiveChartRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    dataset = get_owned_dataset(db, dataset_id, current_user.id)
+    version = latest_version(dataset)
+    if version is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Upload a dataset before building a chart.")
+    try:
+        return build_interactive_chart_from_source(
+            version.file_path,
+            dataset.file_type or "",
+            request.model_dump(),
+            type_overrides=dataset.column_type_overrides or {},
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)) from error
+    except (OSError, RuntimeError) as error:
+        logger.exception("Could not build a chart for dataset %s from its prepared cache.", dataset.id)
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The chart could not be created from this dataset.") from error
+
+
+@router.get("/datasets/{dataset_id}/saved-view", response_model=dict)
+def get_saved_view(
+    dataset_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    dataset = get_owned_dataset(db, dataset_id, current_user.id)
+    views = (current_user.preferences or {}).get("dataset_views", {})
+    return views.get(str(dataset.id), {}) if isinstance(views, dict) else {}
+
+
+@router.put("/datasets/{dataset_id}/saved-view", response_model=dict)
+def save_view(
+    dataset_id: int,
+    request: InteractiveChartRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    dataset = get_owned_dataset(db, dataset_id, current_user.id)
+    preferences = dict(current_user.preferences or {})
+    views = preferences.get("dataset_views", {})
+    views = dict(views) if isinstance(views, dict) else {}
+    view = request.model_dump()
+    views[str(dataset.id)] = view
+    preferences["dataset_views"] = views
+    current_user.preferences = preferences
+    try:
+        db.commit()
+    except SQLAlchemyError as error:
+        db.rollback()
+        logger.exception("Could not save chart view for dataset %s.", dataset.id)
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="This view could not be saved.") from error
+    return view
 
 
 @router.post(
