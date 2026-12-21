@@ -251,6 +251,11 @@ def delete_dataset(
     else:
         dashboard_layouts = {}
     updated_preferences = {**preferences, "dashboard_layouts": dashboard_layouts}
+    dataset_views = preferences.get("dataset_views", {})
+    if isinstance(dataset_views, dict):
+        dataset_views = dict(dataset_views)
+        dataset_views.pop(str(dataset.id), None)
+        updated_preferences["dataset_views"] = dataset_views
     if preferences.get("dashboard_default_dataset_id") == dataset.id:
         updated_preferences["dashboard_default_dataset_id"] = None
     current_user.preferences = updated_preferences

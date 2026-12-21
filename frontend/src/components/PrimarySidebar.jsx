@@ -10,6 +10,10 @@ function PrimarySidebar({
     const links = [
         { label: "Home", to: "/", end: true },
         { label: "Dashboard", to: "/dashboard" },
+        { label: "Upload dataset", to: "/upload" },
+        { label: "Datasets", to: "/datasets" },
+        { label: "Quality checks", to: "/quality" },
+        { label: "Reports", to: "/reports" },
         { label: "About", to: "/about" },
         { label: "Help", to: "/help" },
         ...(includeSettings ? [{ label: "Settings", to: "/settings" }] : []),
@@ -32,7 +36,7 @@ function PrimarySidebar({
                     </div>
                 )}
                 {includeMainNavigation && (
-                    <nav className="site-primary-nav" aria-label="Main navigation">
+                    <nav className="site-primary-nav" aria-label="Workspace navigation">
                         {links.map((link) => (
                             <NavLink
                                 key={link.label}

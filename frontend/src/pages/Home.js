@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { apiRequest } from "../api/client";
 import "./Home.css";
 
@@ -312,6 +312,9 @@ function Home() {
                             <span><i aria-hidden="true">✓</i> Explore clear charts</span>
                             <span><i aria-hidden="true">✓</i> Share sourced reports</span>
                         </div>
+                        {!isAuthenticated && <div className="home-hero-actions">
+                            <Link className="home-button home-button-primary" to="/login">Login</Link>
+                        </div>}
                         <p className="home-credential-note"><strong>New to the platform?</strong> Register to receive your sign-in username and temporary password by email.</p>
 
                     </div>

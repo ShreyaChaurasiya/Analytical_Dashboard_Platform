@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { MemoryRouter } from "react-router-dom";
 import App from "./App";
 
-test("shows the public landing page to visitors who are not signed in", () => {
+test("shows Login before sign-in and hides it after sign-in", () => {
   window.localStorage.clear();
   render(
     <MemoryRouter initialEntries={["/"]}>
@@ -13,8 +13,17 @@ test("shows the public landing page to visitors who are not signed in", () => {
   expect(screen.getByRole("heading", { name: /Make your data make sense/i })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Register" })).toHaveAttribute("href", "/registration");
   expect(screen.queryByRole("button", { name: "Download" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("link", { name: "Login" })).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Login" })).toHaveAttribute("href", "/login");
   expect(screen.queryByRole("link", { name: "Get started" })).not.toBeInTheDocument();
+
+  act(() => {
+    window.localStorage.setItem("adp-access-token", "test-token");
+    window.dispatchEvent(new Event("adp-auth-changed"));
+  });
+
+  expect(screen.queryByRole("link", { name: "Login" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Logout" })).toBeInTheDocument();
+  window.localStorage.clear();
 });
 
 test("redirects unauthenticated dashboard visitors to login", () => {
