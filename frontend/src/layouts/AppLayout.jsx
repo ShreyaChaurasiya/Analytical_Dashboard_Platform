@@ -10,11 +10,12 @@ function AppLayout() {
     const { pathname } = useLocation();
     const isDashboard = pathname === "/dashboard";
     const isSettings = pathname === "/settings" || pathname === "/dashboard/settings";
+    const hasWorkspaceSidebar = isDashboard;
 
     return (
         <div className={`layout${isDashboard ? " dashboard-layout" : ""}${isSettings ? " settings-layout-page" : ""}`}>
-            <Header variant="app" />
-            <div className="site-content-shell">
+            {!isDashboard && !isSettings && <Header variant="app" />}
+            <div className={`site-content-shell${hasWorkspaceSidebar ? " has-workspace-sidebar" : ""}`}>
                 {isDashboard && <PrimarySidebar includeDashboardActions onUpload={() => setIsUploadOpen(true)} />}
                 {isSettings && pathname === "/settings" && (
                     <PrimarySidebar
@@ -24,7 +25,7 @@ function AppLayout() {
                 )}
                 <main id="main-content" className="layout-content"><Outlet context={{ onOpenUpload: () => setIsUploadOpen(true) }} /></main>
             </div>
-            {!isSettings && <Footer variant="app" />}
+            {!isDashboard && !isSettings && <Footer variant="app" />}
             <DatasetUploadModal open={isUploadOpen} onClose={() => setIsUploadOpen(false)} />
         </div>
     );

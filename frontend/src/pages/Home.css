@@ -6,6 +6,32 @@
   color: #202721;
 }
 
+.home-help-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.home-help-actions a {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  padding: 0 13px;
+  border: 1px solid #456f50;
+  border-radius: 5px;
+  color: #456f50;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.home-help-actions a:last-child { background: #456f50; color: #fff; }
+.home-help-actions a:hover { background: #e7f0e8; }
+.home-help-actions a:last-child:hover { background: #315c3d; }
+.home-help-intro { max-width: 425px; margin: 0 0 12px auto; color: #718198; font-size: 13px; line-height: 1.55; text-align: right; }
+
 .home-main-content {
   width: 100%;
   max-width: none;
@@ -51,8 +77,10 @@
 }
 
 .home-analytics-brand .cdac-logo {
-  width: 115px;
-  max-height: 48px;
+  width: min(240px, 68%);
+  height: auto;
+  max-height: none;
+  flex: 0 0 auto;
   object-fit: contain;
 }
 
@@ -984,6 +1012,11 @@
   background: #f7faf8;
 }
 
+.home-open-dataset-row { cursor: pointer; }
+.home-open-dataset-row:focus-visible { outline: 3px solid rgba(69, 111, 80, .35); outline-offset: -3px; }
+.home-open-dataset-row th { color: #315e45; }
+.home-open-dataset-hint { display: inline-block; margin-left: 10px; color: #718198; font-size: 10px; font-weight: 500; }
+
 .home-topic-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1529,7 +1562,7 @@
   .home-hero { background: linear-gradient(135deg, #f5f9fc 0%, #eaf2f8 100%); }
   .home-hero h1 { letter-spacing: -2px; }
   .home-analytics-visual { width: 100%; }
-  .home-analytics-brand .cdac-logo { width: 100px; }
+  .home-analytics-brand .cdac-logo { width: min(210px, 68%); }
   .home-chart-plot { min-height: 160px; padding: 8px 5px 3px; }
   .generic-chart-svg { height: 165px; }
   .public-data-page { width: min(100% - 24px, 1180px); padding-top: 28px; }

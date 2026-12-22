@@ -43,7 +43,7 @@ def _captcha_image(code: str) -> str:
     )
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" width="205" height="62" viewBox="0 0 205 62">'
-        '<rect width="205" height="62" rx="8" fill="#eef5f0" />'
+        '<rect width="205" height="62" rx="8" fill="#ffffff" />'
         '<g stroke="#9bb7a5" stroke-width="1.5" opacity=".75">'
         f'{lines}</g><g fill="#173d2a">{letters}</g></svg>'
     )

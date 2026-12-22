@@ -349,6 +349,7 @@ function Settings({ scope = "account" }) {
                 <div className="settings-main-column">
                 <header className="settings-heading">
                     <p className="dashboard-eyebrow">{isDashboardSettings ? "DASHBOARD / PREFERENCES" : "ACCOUNT / SETTINGS"}</p>
+                    <Link className="settings-back-to-dashboard" to="/dashboard">← Back to dashboard</Link>
                     <h1 id="settings-heading">{isDashboardSettings ? "Dashboard settings" : "Settings"}</h1>
                     <p>
                         {isDashboardSettings
@@ -682,7 +683,6 @@ function Settings({ scope = "account" }) {
                                 </div>
                                 <div className="settings-data-actions">
                                     <Link to="/dashboard">Manage datasets</Link>
-                                    <Link to="/reports">Manage reports</Link>
                                 </div>
                                 <section className="settings-danger-zone" aria-labelledby="delete-account-heading">
                                     <div>

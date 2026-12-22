@@ -10,11 +10,6 @@ import Registration from "./pages/Registration";
 import Home, { PublicDataExample } from "./pages/Home";
 import PublicExamples from "./pages/PublicExamples";
 import Dashboard from "./pages/Dashboard";
-import Upload from "./pages/Upload";
-import Reports from "./pages/Reports";
-import Datasets from "./pages/Datasets";
-import Datasetdetails from "./pages/Datasetdetails";
-import Quality from "./pages/Quality";
 import About from "./pages/About";
 import Settings from "./pages/Settings";
 import "./App.css";
@@ -57,27 +52,33 @@ function PublicOnlyRoute({ children }) {
   return isAuthenticated() ? <Navigate to="/dashboard" replace /> : children;
 }
 
+function RestrictedAuthenticatedRoute() {
+  return isAuthenticated()
+    ? <Navigate to="/dashboard" replace />
+    : <Navigate to="/login" replace />;
+}
+
 function App() {
   return (
     <Routes>
       <Route element={<AppLayout />}>
-        <Route path="/" element={<Home />} />
-        <Route path="/public-examples" element={<PublicExamples />} />
-        <Route path="/public-data/:exampleKey" element={<PublicDataExample />} />
+        <Route path="/" element={<PublicOnlyRoute><Home /></PublicOnlyRoute>} />
+        <Route path="/public-examples" element={<PublicOnlyRoute><PublicExamples /></PublicOnlyRoute>} />
+        <Route path="/public-data/:exampleKey" element={<PublicOnlyRoute><PublicDataExample /></PublicOnlyRoute>} />
         <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
-        <Route path="/upload" element={<ProtectedRoute><Upload /></ProtectedRoute>} />
-        <Route path="/reports" element={<ProtectedRoute><Reports /></ProtectedRoute>} />
-        <Route path="/datasets" element={<ProtectedRoute><Datasets /></ProtectedRoute>} />
-        <Route path="/datasets/:datasetId" element={<ProtectedRoute><Datasetdetails /></ProtectedRoute>} />
-        <Route path="/quality" element={<ProtectedRoute><Quality /></ProtectedRoute>} />
+        <Route path="/upload" element={<RestrictedAuthenticatedRoute />} />
+        <Route path="/reports" element={<RestrictedAuthenticatedRoute />} />
+        <Route path="/datasets" element={<RestrictedAuthenticatedRoute />} />
+        <Route path="/datasets/:datasetId" element={<RestrictedAuthenticatedRoute />} />
+        <Route path="/quality" element={<RestrictedAuthenticatedRoute />} />
         <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
         <Route path="/dashboard/settings" element={<ProtectedRoute><Settings scope="dashboard" /></ProtectedRoute>} />
-        <Route path="/about" element={<About />} />
+        <Route path="/about" element={<PublicOnlyRoute><About /></PublicOnlyRoute>} />
       </Route>
       <Route element={<AuthLayout />}>
         <Route path="/login" element={<PublicOnlyRoute><Login /></PublicOnlyRoute>} />
         <Route path="/login/otp" element={<LoginOtp />} />
-        <Route path="/forget-password" element={<ForgetPassword />} />
+        <Route path="/forget-password" element={<PublicOnlyRoute><ForgetPassword /></PublicOnlyRoute>} />
         <Route path="/reset-password" element={<ProtectedRoute><ResetPassword /></ProtectedRoute>} />
         <Route path="/register" element={<PublicOnlyRoute><Registration /></PublicOnlyRoute>} />
         <Route path="/registration" element={<PublicOnlyRoute><Registration /></PublicOnlyRoute>} />

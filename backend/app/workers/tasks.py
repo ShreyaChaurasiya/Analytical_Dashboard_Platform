@@ -104,7 +104,7 @@ def _quality_issues_for_input(dataframe, analysis_input, scope: dict) -> list[di
 
 
 @celery_app.task(name="app.workers.tasks.process_analysis_job", bind=True)
-def process_analysis_job(self, job_id: str) -> None:
+def process_analysis_job(self, job_id: str, target_column: str | None = None) -> None:
     db = SessionLocal()
     try:
         job = db.get(Job, job_id)
@@ -142,6 +142,7 @@ def process_analysis_job(self, job_id: str) -> None:
         results = analyze_dataframe(
             cleaned_dataframe,
             type_overrides={**data.type_overrides, **(dataset.column_type_overrides or {})},
+            target_column=target_column,
         )
         results["row_count"] = data.row_count
         results["missing_cells"] = data.exact_missing_cells

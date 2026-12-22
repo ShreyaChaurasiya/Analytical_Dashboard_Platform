@@ -36,6 +36,7 @@ class AnalysisResults(BaseModel):
     insights: list[dict[str, Any]] = Field(default_factory=list)
     dataset_summary: str | None = None
     target: dict[str, Any] | None = None
+    classification_model: dict[str, Any] | None = None
     segment_charts: list[dict[str, Any]] = Field(default_factory=list)
     measure_summary: dict[str, Any] | None = None
     measure_segment_charts: list[dict[str, Any]] = Field(default_factory=list)

@@ -8,12 +8,10 @@ function Header({ variant = "app" }) {
         try { return Boolean(window.localStorage.getItem("adp-access-token") || window.localStorage.getItem("adp-refresh-token")); }
         catch { return false; }
     });
-    const navigationLinks = [
+    const navigationLinks = isAuthenticated ? [] : [
         { label: "Home", to: "/", end: true },
-        ...(isAuthenticated ? [{ label: "Public data", to: "/public-examples" }] : []),
-        { label: "Dashboard", to: "/dashboard" },
         { label: "About", to: "/about" },
-        ...(variant === "app" && isAuthenticated ? [{ label: "Settings", to: "/settings" }] : []),
+        { label: "Public Data", to: "/public-examples" },
     ];
     const [settingsError, setSettingsError] = useState("");
     const [textSize, setTextSize] = useState(() => {
