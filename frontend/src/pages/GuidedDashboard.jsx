@@ -101,14 +101,41 @@ function ChartPreview({ chart, svgRef }) {
             <text x="405" y="328" textAnchor="middle" className="guided-axis-title">{chart.x_label || "Value range"}</text><text x="15" y="145" textAnchor="middle" transform="rotate(-90 15 145)" className="guided-axis-title">{chart.y_label || "Records"}</text>
         </svg>;
     }
+    if (chart.chart_type === "bar" && chart.series_column) {
+        const categoryLabels = [...new Set(points.map((point) => point.label))].sort((left, right) => {
+            const leftNumber = Number(left), rightNumber = Number(right);
+            return Number.isFinite(leftNumber) && Number.isFinite(rightNumber) ? leftNumber - rightNumber : left.localeCompare(right);
+        });
+        const seriesLabels = [...new Set(points.map((point) => point.series))];
+        const groupedMaximum = Math.max(1, ...points.map((point) => Number(point.value) || 0));
+        const height = categoryLabels.length * 48 + 70;
+        const plotLeft = 205, plotWidth = 470;
+        return <div className="guided-grouped-chart"><svg ref={svgRef} className="guided-bars-svg" viewBox={`0 0 760 ${height}`} role="img" aria-label={`${chart.title}: record counts grouped by ${chart.category_column} and ${chart.series_column}`}>
+            <text x="4" y="17" className="guided-axis-title">{chart.category_column}</text><text x={plotLeft} y="17" className="guided-axis-title">Number of records</text>
+            {[0, 1, 2, 3, 4].map((tick) => <g key={tick}><line x1={plotLeft + plotWidth * tick / 4} x2={plotLeft + plotWidth * tick / 4} y1="25" y2={height - 34} className="guided-gridline" /><text x={plotLeft + plotWidth * tick / 4} y={height - 17} textAnchor="middle" className="guided-axis-label">{fmt(groupedMaximum * tick / 4)}</text></g>)}
+            {categoryLabels.map((category, categoryIndex) => <g key={category}>
+                <text x="4" y={40 + categoryIndex * 48 + Math.max(14, seriesLabels.length * 9)} className="guided-bar-label">{category}</text>
+                {seriesLabels.map((series, seriesIndex) => {
+                    const point = points.find((item) => item.label === category && item.series === series);
+                    const value = Number(point?.value) || 0;
+                    const y = 28 + categoryIndex * 48 + seriesIndex * Math.min(19, 36 / Math.max(1, seriesLabels.length));
+                    const color = COLORS[seriesIndex % COLORS.length];
+                    return <g key={`${category}-${series}`}><rect x={plotLeft} y={y} width={plotWidth} height="13" rx="4" fill="#edf2f5" /><rect x={plotLeft} y={y} width={value / groupedMaximum * plotWidth} height="13" rx="4" fill={color} /><text x={plotLeft + value / groupedMaximum * plotWidth + 6} y={y + 11} className="guided-bar-value">{fmt(value)}</text></g>;
+                })}
+            </g>)}
+            <text x={plotLeft + plotWidth / 2} y={height - 1} textAnchor="middle" className="guided-axis-title">Record count</text>
+        </svg><ul className="guided-legend">{seriesLabels.map((series, index) => <li key={series}><i style={{ background: COLORS[index % COLORS.length] }} />{chart.series_column}: {series}</li>)}</ul></div>;
+    }
     const rowHeight = 34;
-    const height = Math.max(180, points.length * rowHeight + 24);
+    const height = Math.max(210, points.length * rowHeight + 48);
     return <div className="guided-bar-scroll"><svg ref={svgRef} className="guided-bars-svg" viewBox={`0 0 760 ${height}`} role="img" aria-label={`${chart.title || "Chart"} ${chart.chart_type} chart`}>
+        <text x="4" y="17" className="guided-axis-title">{chart.category_column || (chart.chart_type === "histogram" ? `${chart.measure_column} range` : chart.measure_column) || "Category"}</text><text x="236" y="17" className="guided-axis-title">{chart.value_axis_label || "Number of records"}</text>
         {points.map((point, index) => {
-            const y = 12 + index * rowHeight;
+            const y = 28 + index * rowHeight;
             const barWidth = Math.max(0, Number(point.value)) / maximum * 470;
             return <g key={`${point.label}-${index}`}><text x="4" y={y + 20} className="guided-bar-label">{point.label.length > 28 ? `${point.label.slice(0, 27)}…` : point.label}</text><rect x="236" y={y + 4} width="470" height="19" rx="4" fill="#edf2f5" /><rect x="236" y={y + 4} width={barWidth} height="19" rx="4" fill={COLORS[0]} /><text x="716" y={y + 20} className="guided-bar-value">{fmt(point.value)}</text><title>{point.label}: {fmt(point.value)}</title></g>;
         })}
+        {[0, 1, 2, 3, 4].map((tick) => <g key={tick}><line x1={236 + 470 * tick / 4} x2={236 + 470 * tick / 4} y1="23" y2={height - 27} className="guided-gridline" /><text x={236 + 470 * tick / 4} y={height - 8} textAnchor="middle" className="guided-axis-label">{fmt(maximum * tick / 4)}</text></g>)}
     </svg></div>;
 }
 
@@ -191,6 +218,7 @@ function GuidedDashboard({ initialDatasetId = "" }) {
     const [overrides, setOverrides] = useState({});
     const [typeFilter, setTypeFilter] = useState("numeric");
     const [selectedColumn, setSelectedColumn] = useState("");
+    const [breakdownColumn, setBreakdownColumn] = useState("");
     const [graphMode, setGraphMode] = useState("auto");
     const [axisColumns, setAxisColumns] = useState({ x: "", y: "", z: "" });
     const [chart, setChart] = useState(null);
@@ -204,6 +232,13 @@ function GuidedDashboard({ initialDatasetId = "" }) {
     const svgRef = useRef(null);
     const columns = useMemo(() => analysis?.results?.columns || [], [analysis]);
     const numericColumns = useMemo(() => columns.filter((column) => getBaseType(column, overrides) === "numeric" && getColumnClassification(column, overrides) !== "identifier"), [columns, overrides]);
+    const breakdownColumns = useMemo(() => columns.filter((column) => {
+        const classification = getColumnClassification(column, overrides);
+        const uniqueCount = Number(column.unique_count);
+        const categorical = ["categorical", "boolean", "ordinal"].includes(classification);
+        const lowCardinalityNumeric = getBaseType(column, overrides) === "numeric" && uniqueCount <= 20 && classification !== "identifier";
+        return column.name !== selectedColumn && uniqueCount > 1 && uniqueCount <= 20 && (categorical || lowCardinalityNumeric);
+    }), [columns, overrides, selectedColumn]);
 
     const columnsForType = useMemo(
         () => columns.filter((column) => getColumnClassification(column, overrides) === typeFilter),
@@ -231,6 +266,7 @@ function GuidedDashboard({ initialDatasetId = "" }) {
         setMessage("");
         setChart(null);
         setChartError("");
+        setBreakdownColumn("");
         const accessToken = token();
         try {
             const [summary, latest, typeOverrides] = await Promise.all([
@@ -304,6 +340,7 @@ function GuidedDashboard({ initialDatasetId = "" }) {
     const changeType = (nextType) => {
         setTypeFilter(nextType);
         setSelectedColumn("");
+        setBreakdownColumn("");
         setGraphMode("auto");
         setAxisColumns({ x: "", y: "", z: "" });
         setChart(null);
@@ -348,6 +385,27 @@ function GuidedDashboard({ initialDatasetId = "" }) {
                 setChart({ ...result, description: `Each dot represents one dataset row. X shows ${xColumn}; Y shows ${yColumn}. A pattern shows how the two measurements vary together; it does not show that one causes the other.` });
             } catch (error) {
                 setChartError(error.message || "The scatter graph could not be generated.");
+            } finally {
+                setChartLoading(false);
+            }
+            return;
+        }
+        if (graphType === "bar") {
+            try {
+                const groupedTitle = breakdownColumn
+                    ? `Record count by ${selectedColumn} and ${breakdownColumn}`
+                    : `Record count by ${selectedColumn}`;
+                const result = await apiRequest(`/api/analysis/datasets/${encodeURIComponent(datasetId)}/chart-view`, {
+                    method: "POST", token: token(),
+                    body: JSON.stringify({ chart_type: "bar", category_column: selectedColumn, series_column: breakdownColumn || undefined, title: groupedTitle, filters: {}, top_n: 100, include_other: false, sort_by: "label", sort_direction: "ascending" }),
+                });
+                const example = result.points?.find((point) => String(point.series).toLowerCase() === "yes") || result.points?.[0];
+                const description = breakdownColumn
+                    ? `Each bar is a record count for one ${selectedColumn} value, split by ${breakdownColumn}. For example, ${example ? `the ${example.series} bar for ${selectedColumn} ${example.label} counts rows with those exact values` : `each ${breakdownColumn} bar counts rows for its ${selectedColumn} value`}. Counts show volume, not a percentage or rate.`
+                    : `Each bar counts dataset rows with that exact ${selectedColumn} value. It describes the distribution of ${selectedColumn}; it does not compare the records against another outcome.`;
+                setChart({ ...result, title: groupedTitle, description, category_column: selectedColumn, series_column: breakdownColumn || null, value_axis_label: "Number of records" });
+            } catch (error) {
+                setChartError(error.message || "The record-count chart could not be generated.");
             } finally {
                 setChartLoading(false);
             }
@@ -422,13 +480,16 @@ function GuidedDashboard({ initialDatasetId = "" }) {
                     </button>)}
                 </div>
                 {columnsForType.length ? <div className="classification-column-picker">
-                    <label>Column classified as {classificationLabel(typeFilter)}<select aria-label="Graph column" value={selectedColumn} onChange={(event) => { setSelectedColumn(event.target.value); setGraphMode("auto"); setAxisColumns({ x: "", y: "", z: "" }); setChart(null); setChartError(""); }}>
+                    <label>Column classified as {classificationLabel(typeFilter)}<select aria-label="Graph column" value={selectedColumn} onChange={(event) => { setSelectedColumn(event.target.value); setGraphMode("auto"); setAxisColumns({ x: "", y: "", z: "" }); setBreakdownColumn(""); setChart(null); setChartError(""); }}>
                         {columnsForType.map((column) => <option key={column.name} value={column.name}>{column.name}</option>)}
                     </select></label>
                     {selectedColumnDetails && <p>{fmt(selectedColumnDetails.unique_count)} distinct values - {fmt(selectedColumnDetails.missing_percentage)}% missing</p>}
                     <label>Graph type<select aria-label="Graph type" value={activeGraphMode} onChange={(event) => { setGraphMode(event.target.value); setChart(null); setChartError(""); }}>
                         {graphChoices.options.map((option) => <option key={option.id} value={option.id}>{option.label}{option.id === graphChoices.recommended ? " (recommended)" : ""}</option>)}
                     </select></label>
+                    {activeGraphMode === "bar" && breakdownColumns.length > 0 && <label>Break down by (optional)<select aria-label="Break down by" value={breakdownColumn} onChange={(event) => { setBreakdownColumn(event.target.value); setChart(null); setChartError(""); }}>
+                        <option value="">No breakdown</option>{breakdownColumns.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
+                    </select></label>}
                     {activeGraphMode === "scatter2d" && <div className="classification-axis-picker">
                         <label>Compare against (X axis)<select value={axisColumns.x || numericColumns.find((item) => item.name !== selectedColumn)?.name || ""} onChange={(event) => setAxis("x", event.target.value)}>{numericColumns.filter((item) => item.name !== selectedColumn).map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}</select></label>
                         <p>Y axis: {selectedColumn} (the metric selected above)</p>

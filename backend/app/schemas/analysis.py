@@ -71,6 +71,7 @@ class ManualChartRequest(BaseModel):
 class InteractiveChartRequest(BaseModel):
     chart_type: Literal["histogram", "bar", "line", "scatter", "donut"]
     category_column: str | None = Field(default=None, max_length=255)
+    series_column: str | None = Field(default=None, max_length=255)
     date_column: str | None = Field(default=None, max_length=255)
     measure_column: str | None = Field(default=None, max_length=255)
     x_column: str | None = Field(default=None, max_length=255)

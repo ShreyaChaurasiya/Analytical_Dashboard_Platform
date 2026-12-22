@@ -34,7 +34,7 @@ def _filtered_frame(data: pd.DataFrame, request: dict, overrides: dict[str, str]
     filtered = data.copy()
     selected_columns = [
         request.get(key)
-        for key in ("category_column", "date_column", "measure_column", "x_column", "y_column", "z_column")
+        for key in ("category_column", "series_column", "date_column", "measure_column", "x_column", "y_column", "z_column")
         if request.get(key)
     ]
     for column, selection in (request.get("filters") or {}).items():
@@ -175,6 +175,9 @@ def build_interactive_chart(
     category = request.get("category_column") or request.get("date_column")
     if not category or category not in data.columns:
         raise ValueError("Choose a column that matches this chart type.")
+    series_column = request.get("series_column") if chart_type == "bar" else None
+    if series_column and (series_column not in data.columns or series_column == category):
+        raise ValueError("Choose a different valid column for the chart breakdown.")
     if chart_type == "donut":
         unique_count = int(filtered[category].nunique(dropna=True))
         if unique_count > 6:
@@ -208,14 +211,22 @@ def build_interactive_chart(
         group_column = "__chart_category"
 
     points = []
-    for label, group in working.groupby(group_column, sort=False):
+    group_fields = [group_column]
+    if series_column:
+        working["__chart_series"] = working[series_column].astype("string").fillna("(blank)")
+        group_fields.append("__chart_series")
+    for group_key, group in working.groupby(group_fields if len(group_fields) > 1 else group_column, sort=False):
+        label, series_label = group_key if isinstance(group_key, tuple) else (group_key, None)
         if measure:
             value = _aggregate(group[measure], request.get("aggregation", "sum"))
             aggregation_count = int(_numeric(group[measure]).notna().sum())
         else:
             value = float(len(group))
             aggregation_count = len(group)
-        points.append({"label": str(label), "value": round(value, 4), "count": int(len(group)), "aggregation_count": aggregation_count})
+        point = {"label": str(label), "value": round(value, 4), "count": int(len(group)), "aggregation_count": aggregation_count}
+        if series_label is not None:
+            point["series"] = str(series_label)
+        points.append(point)
     if chart_type == "line":
         points.sort(key=lambda item: item["label"])
     else:
@@ -309,7 +320,7 @@ def build_interactive_chart_from_source(
     chart_type = request["chart_type"]
     selected_columns = [
         request.get(key)
-        for key in ("category_column", "date_column", "measure_column", "x_column", "y_column", "z_column")
+        for key in ("category_column", "series_column", "date_column", "measure_column", "x_column", "y_column", "z_column")
         if request.get(key)
     ]
     total_rows = 0
@@ -358,6 +369,9 @@ def build_interactive_chart_from_source(
     if chart_type in {"bar", "line", "donut"} and not category:
         raise ValueError("Choose a column that matches this chart type.")
     measure = request.get("measure_column") if chart_type in {"bar", "line"} else None
+    series_column = request.get("series_column") if chart_type == "bar" else None
+    if series_column == category:
+        raise ValueError("Choose a different valid column for the chart breakdown.")
     if chart_type in {"bar", "donut"}:
         group_totals: dict[str, list[float | int]] = {}
         overflow = [0, 0.0, 0]
@@ -384,6 +398,8 @@ def build_interactive_chart_from_source(
         total_rows += len(batch)
         if not columns:
             columns = list(map(str, batch.columns))
+        if series_column and series_column not in columns:
+            raise ValueError("Choose a valid column for the chart breakdown.")
         filtered, _ = _filtered_frame(batch, request, overrides)
         filtered_rows += len(filtered)
         if filtered.empty:
@@ -447,14 +463,18 @@ def build_interactive_chart_from_source(
 
         categories = filtered[category].astype("string").fillna("(blank)")
         values = _numeric(filtered[measure]) if measure else None
-        grouped = pd.DataFrame({"category": categories})
+        grouped_data = {"category": categories}
+        if series_column:
+            grouped_data["series"] = filtered[series_column].astype("string").fillna("(blank)")
+        grouped = pd.DataFrame(grouped_data)
         if values is not None:
             grouped["value"] = values
-            grouped_stats = grouped.groupby("category", sort=False)["value"].agg(["sum", "count", "size"])
+            grouped_stats = grouped.groupby(["category", *(["series"] if series_column else [])], sort=False)["value"].agg(["sum", "count", "size"])
         else:
-            grouped_stats = grouped.groupby("category", sort=False).size().to_frame("size")
-        for label, row in grouped_stats.iterrows():
-            key = str(label)
+            grouped_stats = grouped.groupby(["category", *(["series"] if series_column else [])], sort=False).size().to_frame("size")
+        for group_label, row in grouped_stats.iterrows():
+            label, series_label = group_label if isinstance(group_label, tuple) else (group_label, None)
+            key = f"{label}\u0000{series_label}" if series_label is not None else str(label)
             if key in group_totals or len(group_totals) < _MAX_CATEGORY_GROUPS:
                 state = group_totals.setdefault(key, [0, 0.0, 0])
             else:
@@ -481,15 +501,18 @@ def build_interactive_chart_from_source(
         warnings.append(f"{category} has thousands of categories. The chart groups remaining categories as Other.")
         request = {**request, "include_other": True}
 
-    points = [
-        {
-            "label": label,
+    points = []
+    for label, state in states.items():
+        point = {
+            "label": label.split("\u0000", 1)[0] if series_column else label,
             "value": round(_value_from_totals(int(state[0]), float(state[1]), int(state[2]), request, measure), 4),
             "count": int(state[0]),
             "aggregation_count": int(state[2]),
         }
-        for label, state in states.items()
-    ]
+        if series_column:
+            pair = label.split("\u0000", 1)
+            point["series"] = pair[1] if len(pair) == 2 else "Other"
+        points.append(point)
     if chart_type == "line":
         points.sort(key=lambda item: item["label"])
     else:
