@@ -2,10 +2,14 @@ import { apiRequest } from "./client";
 
 const delay = (milliseconds) => new Promise((resolve) => window.setTimeout(resolve, milliseconds));
 
-export async function runAnalysisJob(datasetId, token, onProgress = () => {}) {
+export async function runAnalysisJob(datasetId, token, onProgress = () => {}, targetColumn = null) {
     let job = await apiRequest(
-        "/api/analysis/datasets/" + encodeURIComponent(datasetId) + "/analysis",
-        { method: "POST", token },
+        "/api/analysis/datasets/" + encodeURIComponent(datasetId) + "/analysis/jobs",
+        {
+            method: "POST",
+            token,
+            ...(targetColumn ? { body: JSON.stringify({ target_column: targetColumn }) } : {}),
+        },
     );
 
     // Accept a completed synchronous response while older servers are restarting.

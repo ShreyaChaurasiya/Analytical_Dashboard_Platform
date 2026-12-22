@@ -166,7 +166,6 @@ function Registration() {
 
                     <Captcha code={captchaCode} onCodeChange={setCaptchaCode} onTokenChange={setCaptchaToken} />
 
-                    <p className="registration-account-note">Your username and temporary password will be emailed after registration. Sign in with those details, verify the email OTP, then change the temporary password before opening the dashboard.</p>
                     {error && <p className="registration-error" role="alert">{error}</p>}
                     <button className="registration-button" type="submit" disabled={isSubmitting || !captchaToken}>
                         {isSubmitting ? "Submitting…" : "Submit registration"}

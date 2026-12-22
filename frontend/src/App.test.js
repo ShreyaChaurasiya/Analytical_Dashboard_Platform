@@ -143,12 +143,7 @@ test("saves main settings to the signed-in account", async () => {
   );
 
   expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
-  expect(screen.queryByRole("link", { name: "← Back to dashboard" })).not.toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute("href", "/");
-  const settingsNavigation = screen.getByRole("navigation", { name: "Main navigation" });
-  ["Home", "Dashboard", "About", "Settings"].forEach((label) => {
-    expect(within(settingsNavigation).getByRole("link", { name: label })).toBeInTheDocument();
-  });
+  expect(screen.getByRole("link", { name: "← Back to dashboard" })).toHaveAttribute("href", "/dashboard");
   const categoryNavigation = screen.getByRole("navigation", { name: "Settings categories" });
   ["Account", "Security", "Privacy & data", "Display & accessibility", "Home preferences"].forEach((label) => {
     expect(within(categoryNavigation).getByRole("link", { name: label })).toBeInTheDocument();
@@ -162,7 +157,6 @@ test("saves main settings to the signed-in account", async () => {
   expect(screen.getByRole("button", { name: "Show workspace" })).toBeInTheDocument();
   expect(document.querySelector(".site-primary-sidebar")).toHaveAttribute("aria-hidden", "true");
   fireEvent.click(screen.getByRole("button", { name: "Show workspace" }));
-  expect(screen.getByRole("navigation", { name: "Main navigation" })).toBeInTheDocument();
   expect(screen.getByRole("navigation", { name: "Settings categories" })).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Security" })).toBeInTheDocument();
   expect(screen.getByText("A one-time code is required when you sign in.")).toBeInTheDocument();
@@ -178,13 +172,13 @@ test("saves main settings to the signed-in account", async () => {
         phone: "555-0199",
         organization: "Example Office",
         job_title: "Analyst",
+        profile_picture: null,
       }),
     }),
   );
   fireEvent.change(screen.getByLabelText("Color theme"), { target: { value: "dark" } });
   fireEvent.change(screen.getByLabelText("Contrast"), { target: { value: "high" } });
   fireEvent.click(screen.getByLabelText(/Reduce motion/));
-  fireEvent.change(screen.getByLabelText("After sign-in, open"), { target: { value: "dashboard" } });
   fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
 
   expect(await screen.findByText("Your settings have been saved to your account.")).toBeInTheDocument();
@@ -203,8 +197,6 @@ test("saves main settings to the signed-in account", async () => {
           text_size: "default",
           contrast_mode: "high",
           reduce_motion: true,
-          default_landing_page: "dashboard",
-          home_featured_sample: "rainfall",
         }),
       }),
     );
@@ -642,9 +634,12 @@ test("applies saved dashboard defaults when the dashboard opens", async () => {
     expect(screen.getByLabelText("Dataset")).toHaveValue("12");
   });
   const dashboardNavigation = screen.getByRole("complementary", { name: "Dashboard sections" });
-  ["Home", "Dashboard", "Settings"].forEach((label) => {
+  ["Dashboard", "Settings"].forEach((label) => {
     expect(within(dashboardNavigation).getByRole("link", { name: label })).toBeInTheDocument();
   });
+  expect(within(dashboardNavigation).getByRole("button", { name: "Home" })).toBeDisabled();
+  expect(within(dashboardNavigation).getByRole("button", { name: "Downloads" })).toBeInTheDocument();
+  expect(within(dashboardNavigation).getByRole("button", { name: "Logout" })).toBeInTheDocument();
   expect(within(dashboardNavigation).queryByRole("link", { name: "About" })).not.toBeInTheDocument();
   window.localStorage.clear();
 });

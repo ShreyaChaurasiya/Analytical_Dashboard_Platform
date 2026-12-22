@@ -1,6 +1,6 @@
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -13,7 +13,7 @@ from app.models.job import Job
 from app.models.quality_issue import QualityIssue
 from app.models.user import User
 from app.schemas.analysis import AnalysisFilterRequest, AnalysisResponse, AnalysisResults, ManualChartRequest
-from app.schemas.job import JobResponse
+from app.schemas.job import AnalysisJobRequest, JobResponse
 from app.services.analysis_service import (
     analyze_dataframe,
     build_manual_chart,
@@ -69,6 +69,7 @@ def _analysis_response(db: Session, analysis: Analysis) -> AnalysisResponse:
 )
 def start_analysis(
     dataset_id: int,
+    request: AnalysisJobRequest = Body(default=AnalysisJobRequest()),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> JobResponse:
@@ -99,7 +100,7 @@ def start_analysis(
 
     try:
         queued_task = process_analysis_job.apply_async(
-            args=[job.id], task_id=job.celery_task_id
+            args=[job.id, request.target_column], task_id=job.celery_task_id
         )
         job.celery_task_id = queued_task.id
         db.commit()
@@ -110,7 +111,9 @@ def start_analysis(
             job.id,
             exc_info=True,
         )
-        process_analysis_job.apply(args=[job.id], task_id=job.celery_task_id)
+        process_analysis_job.apply(
+            args=[job.id, request.target_column], task_id=job.celery_task_id
+        )
     db.refresh(job)
     return JobResponse.model_validate(job)
 

@@ -166,6 +166,22 @@ class MeasureAnalysisTests(unittest.TestCase):
         self.assertEqual(attack_results["target"]["positive_label"], "DDoS")
         self.assertIn("Protocol", {chart["dimension"] for chart in attack_results["segment_charts"]})
 
+    def test_uses_explicit_classification_target_when_selected(self):
+        data = pd.DataFrame(
+            {
+                "Region": ["North", "South"] * 20,
+                "Plan": ["Basic", "Premium", "Premium", "Basic"] * 10,
+                "Score": range(40),
+            }
+        )
+
+        results = analyze_dataframe(data, target_column="Plan")
+
+        self.assertEqual(results["target"]["column"], "Plan")
+        self.assertEqual(results["target"]["class_counts"], {"Basic": 20, "Premium": 20})
+        self.assertEqual(results["classification_model"]["target_column"], "Plan")
+        self.assertIn("Region", {chart["dimension"] for chart in results["segment_charts"]})
+
 
 if __name__ == "__main__":
     unittest.main()

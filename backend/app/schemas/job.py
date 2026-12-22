@@ -3,7 +3,11 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class AnalysisJobRequest(BaseModel):
+    target_column: str | None = Field(default=None, min_length=1, max_length=255)
 
 
 class JobResponse(BaseModel):

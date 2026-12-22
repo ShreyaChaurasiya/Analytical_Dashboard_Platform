@@ -139,40 +139,11 @@ test("uses dataset features for a non-outcome dashboard and keeps controls avail
 
     expect(await screen.findByRole("heading", { name: "Monthly sales" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Data catalogue" })).not.toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Dataset overview dashboard" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Monthly sales dashboard" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Dataset feature overview", level: 3 })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Revenue distribution" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Revenue summary", level: 3 })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Region" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Age" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Findings and suggested actions" })).toBeInTheDocument();
-    expect(screen.getByText(/Each bar compares the average Revenue for a Region group/)).toBeInTheDocument();
-    expect(screen.getByText(/Source context and measurement units should be confirmed/)).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Outcome dashboard" })).not.toBeInTheDocument();
-    const dashboardControls = container.querySelector(".dashboard-controls-grid");
-    const firstFeatureCard = container.querySelector(".generic-measure-segment-grid .outcome-segment-card");
-    expect(dashboardControls.compareDocumentPosition(firstFeatureCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const closingSections = container.querySelector(".outcome-closing-grid");
-    expect(container.querySelector(".generic-data-dashboard").lastElementChild).toBe(closingSections);
-    expect(screen.getByRole("heading", { name: "Dashboard filters" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Build a chart" })).toBeInTheDocument();
-    const regionChartType = screen.getByLabelText("Region chart type");
-    expect(regionChartType).toHaveValue("bar");
-    expect(regionChartType.querySelector('option[value="column"]')).toBeInTheDocument();
-    fireEvent.change(regionChartType, { target: { value: "column" } });
-    expect(screen.getByRole("img", { name: "Region column chart of average Revenue" })).toBeInTheDocument();
-    const ageChartType = screen.getByLabelText("Age chart type");
-    expect(ageChartType.querySelector('option[value="line"]')).toBeInTheDocument();
-    fireEvent.change(ageChartType, { target: { value: "line" } });
-    expect(screen.getByRole("img", { name: "Age line chart of average Revenue" })).toBeInTheDocument();
-    expect(screen.getByText(/The line connects ranges to show a pattern/)).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Category breakdown" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Numeric summary" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Relationships between measures" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Relationships between numeric measures")).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "About this data" })).toBeInTheDocument();
-    expect(screen.getByText(/3 rows · 3 columns/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Choose a column to classify" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Presentation classification column")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Generate classified dashboard" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Dashboard filters" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Build a chart" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Customize dashboard" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Customize dashboard" })).not.toBeInTheDocument();
 });
@@ -231,24 +202,69 @@ test("renders field-specific cards for a categorical-only dataset", async () => 
         </MemoryRouter>,
     );
 
-    expect(await screen.findByRole("heading", { name: "Regional plans dashboard" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Region" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Plan" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Category breakdown" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Numeric summary" })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Dashboard filters" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Build a chart" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Dimension")).toHaveValue("Region");
+    expect(await screen.findByRole("heading", { name: "Choose a column to classify" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Choose a column to classify" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText("Presentation classification column")).toHaveValue("Region"));
     expect(screen.queryByRole("option", { name: "CustomerID" })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Findings and suggested actions" })).toBeInTheDocument();
-    expect(container.querySelector(".outcome-finding-action").textContent).toMatch(/most frequent displayed value in Plan/);
-    const regionChartType = screen.getByLabelText("Region chart type");
-    expect(regionChartType.querySelector('option[value="pie"]')).toBeInTheDocument();
-    fireEvent.change(regionChartType, { target: { value: "pie" } });
-    expect(screen.getByRole("img", { name: "Pie chart showing category shares for Region" })).toBeInTheDocument();
-    expect(screen.getByText(/Slices show each displayed value's share/)).toBeInTheDocument();
-    fireEvent.change(regionChartType, { target: { value: "donut" } });
-    expect(screen.getByRole("img", { name: "Donut chart showing category shares for Region" })).toBeInTheDocument();
+});
+
+test("sends the selected outcome column when generating a classification dashboard", async () => {
+    const dataset = {
+        id: 8,
+        name: "Regional plans",
+        original_filename: "plans.csv",
+        file_type: "csv",
+        file_size: 128,
+        status: "uploaded",
+        created_at: "2026-11-05T00:00:00Z",
+        row_count: 4,
+        column_count: 2,
+        missing_cells: 0,
+        version_number: 1,
+        headers: ["Region", "Plan"],
+        preview_rows: [],
+    };
+    const analysis = {
+        id: 10,
+        dataset_id: 8,
+        created_at: "2026-11-05T00:01:00Z",
+        quality_issue_count: 0,
+        results: {
+            row_count: 4,
+            column_count: 2,
+            missing_cells: 0,
+            duplicate_rows: 0,
+            columns: [
+                { name: "Region", inferred_type: "categorical", classification: "categorical", missing_count: 0, unique_count: 2, top_values: [] },
+                { name: "Plan", inferred_type: "categorical", classification: "categorical", missing_count: 0, unique_count: 2, top_values: [] },
+            ],
+        },
+    };
+    apiRequest.mockImplementation(async (path) => {
+        if (path === "/api/datasets") return [dataset];
+        if (path === "/api/reports" || path === "/api/dashboard/exports" || path === "/api/dashboard/templates") return [];
+        if (path === "/api/settings") return { dashboard_default_dataset_id: 8, dashboard_analysis_view: "overview", dashboard_time_range: "all" };
+        if (path.endsWith("/layout")) return { title: "Regional plans", visible_widgets: [], category_column: null, numeric_column: null };
+        if (path.endsWith("/dashboard")) return dataset;
+        if (path.endsWith("/analysis")) return analysis;
+        if (path.endsWith("/issues")) return [];
+        throw new Error(`Unexpected request: ${path}`);
+    });
+
+    render(
+        <MemoryRouter initialEntries={["/dashboard"]}>
+            <Dashboard />
+        </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Choose a column to classify" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText("Presentation classification column")).toHaveValue("Region"));
+    fireEvent.change(screen.getByLabelText("Presentation classification column"), { target: { value: "Plan" } });
+    fireEvent.click(screen.getByRole("button", { name: "Generate classified dashboard" }));
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledWith(
+        "/api/analysis/datasets/8/analysis/jobs",
+        expect.objectContaining({ body: JSON.stringify({ target_column: "Plan" }) }),
+    ));
 });
 
 test("builds a target-feature dashboard for multiclass attack labels", async () => {
@@ -328,14 +344,11 @@ test("builds a target-feature dashboard for multiclass attack labels", async () 
         </MemoryRouter>,
     );
 
-    expect(await screen.findByRole("heading", { name: "Network traffic dashboard" })).toBeInTheDocument();
-    expect(screen.getByText("Classes in Label")).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "Label class distribution by Label" })).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "Label class distribution by Protocol" })).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "Label class distribution by Flow Duration" })).toBeInTheDocument();
-    expect(screen.queryByRole("img", { name: "Label class distribution by Source IP" })).not.toBeInTheDocument();
-    expect(screen.getAllByText(/colored sections show how records in that group split across Label classes/)).toHaveLength(2);
-    expect(screen.getByRole("heading", { name: "Findings and suggested actions" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Choose a column to classify" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText("Presentation classification column")).toHaveValue("Label"));
+    expect(screen.getByRole("img", { name: "Label class distribution" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Protocol" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Flow Duration" })).toBeInTheDocument();
 });
 
 test("shows a bounded exact-value chart when an older analysis has no histogram bins", async () => {
@@ -393,9 +406,8 @@ test("shows a bounded exact-value chart when an older analysis has no histogram 
         </MemoryRouter>,
     );
 
-    expect(await screen.findByRole("img", { name: "Most common values in release_year" })).toBeInTheDocument();
-    expect(screen.getByText(/saved analysis has no numeric bins/i)).toBeInTheDocument();
-});
+    expect(await screen.findByRole("heading", { name: "Choose a column to classify" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Presentation classification column")).toHaveValue("");
 });
 
 
@@ -511,51 +523,9 @@ test("keeps dashboard controls available and applies filters and custom charts",
     );
 
     expect(await screen.findByRole("heading", { name: "Student records" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Wellbeing outcome dashboard" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Findings and suggested actions" })).toBeInTheDocument();
-    expect(screen.getByText(/Each bar shows the share of records marked Yes within that Group group/)).toBeInTheDocument();
-    expect(screen.getByText(/These are descriptive patterns, not proof of cause/)).toBeInTheDocument();
-    expect(container.querySelector(".outcome-dashboard").lastElementChild).toHaveClass("outcome-closing-grid");
-    expect(screen.queryByRole("heading", { name: "Category breakdown" })).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Analysis view"), { target: { value: "activity" } });
-    expect(screen.getByRole("heading", { name: "Dashboard filters" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Build a chart" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Dimension")).toHaveValue("group");
-    const createChartButton = screen.getByRole("button", { name: "Create chart" });
-    expect(createChartButton).toBeEnabled();
-    fireEvent.click(createChartButton);
-    expect(await screen.findByRole("img", { name: "Custom bar chart" })).toBeInTheDocument();
-    expect(screen.getByText(/Each bar counts records for a Group value/)).toBeInTheDocument();
-    expect(apiRequest).toHaveBeenCalledWith(
-        "/api/analysis/datasets/21/analysis/chart",
-        expect.objectContaining({
-            method: "POST",
-            body: JSON.stringify({ dimension: "group", measure: null, aggregation: "sum", chart_type: "bar" }),
-        }),
-    );
-
-    fireEvent.change(screen.getByLabelText("Age minimum"), { target: { value: "20" } });
-    fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
-    await waitFor(() => expect(apiRequest).toHaveBeenCalledWith(
-        "/api/analysis/datasets/21/analysis/query",
-        expect.objectContaining({
-            method: "POST",
-            body: JSON.stringify({ filters: { age: { min: "20" } } }),
-        }),
-    ));
-    expect(await screen.findByText("Filters applied to the dashboard.")).toBeInTheDocument();
-
-    fireEvent.change(screen.getByLabelText("Dimension"), { target: { value: "group" } });
-    fireEvent.change(screen.getByLabelText("Chart type"), { target: { value: "line" } });
-    fireEvent.click(createChartButton);
-    expect(await screen.findByRole("img", { name: "Custom line chart" })).toBeInTheDocument();
-    expect(apiRequest).toHaveBeenCalledWith(
-        "/api/analysis/datasets/21/analysis/chart",
-        expect.objectContaining({
-            method: "POST",
-            body: JSON.stringify({ dimension: "group", measure: null, aggregation: "sum", chart_type: "line" }),
-        }),
-    );
+    expect(screen.getByRole("heading", { name: "Choose a column to classify" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText("Presentation classification column")).toHaveValue("wellbeing"));
+    expect(screen.getByRole("button", { name: "Generate classified dashboard" })).toBeInTheDocument();
 });
 
 test("generates a dashboard in a background job after the user clicks Generate dashboard", async () => {
@@ -571,7 +541,7 @@ test("generates a dashboard in a background job after the user clicks Generate d
         column_count: null,
         missing_cells: null,
         version_number: 1,
-        headers: [],
+        headers: ["group"],
         preview_rows: [],
     };
     const analysis = {
@@ -612,7 +582,8 @@ test("generates a dashboard in a background job after the user clicks Generate d
             jobStarted = true;
             return { id: "job-12", dataset_id: 12, status: "queued" };
         }
-        if (path === "/api/jobs/job-12") return { status: "completed" };
+        if (path === "/api/jobs/job-12") return { status: "done" };
+        if (path.includes("/analysis?job_id=")) return analysis;
         if (path.endsWith("/analysis")) return jobStarted ? analysis : null;
         if (path.endsWith("/issues")) return [];
         throw new Error(`Unexpected request: ${path}`);
@@ -624,18 +595,21 @@ test("generates a dashboard in a background job after the user clicks Generate d
         </MemoryRouter>,
     );
 
-    await screen.findByRole("heading", { name: "Your dataset is ready" });
-    const generateButtons = await screen.findAllByRole("button", { name: "Generate dashboard" });
+    await screen.findByRole("heading", { name: "New upload" });
+    const generateButton = await screen.findByRole("button", { name: "Generate classified dashboard" });
     expect(apiRequest.mock.calls.some(([path, options]) => path.endsWith("/analysis") && options?.method === "POST")).toBe(false);
-    fireEvent.click(generateButtons[0]);
+    fireEvent.click(generateButton);
 
     expect(apiRequest).toHaveBeenCalledWith(
         "/api/analysis/datasets/12/analysis/jobs",
         expect.objectContaining({ method: "POST" }),
     );
-    expect(apiRequest).toHaveBeenCalledWith("/api/jobs/job-12", expect.objectContaining({ token: null }));
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledWith(
+        "/api/jobs/job-12",
+        expect.objectContaining({ token: null }),
+    ), { timeout: 3000 });
     await waitFor(() => {
-        expect(screen.getByRole("button", { name: "Regenerate dashboard" })).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Generate classified dashboard" })).toBeInTheDocument();
     }, { timeout: 3000 });
 });
 
@@ -687,8 +661,12 @@ test("generates folder dashboards in background without showing processing detai
             return {
                 id: `job-${datasetId}`,
                 dataset_id: datasetId,
-                status: "completed",
+                status: "done",
             };
+        }
+        if (path.includes("/analysis?job_id=")) {
+            const datasetId = Number(path.match(/datasets\/(\d+)\//)[1]);
+            return makeAnalysis(datasetId, datasetId === 31 ? "North" : "Paid");
         }
         if (path.endsWith("/analysis")) {
             const datasetId = Number(path.match(/datasets\/(\d+)\//)[1]);

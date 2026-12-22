@@ -50,13 +50,10 @@ function LoginOtp() {
             }
 
             try {
-                const preferences = await apiRequest("/api/settings", { token: result.access_token });
-                navigate(
-                    preferences.default_landing_page === "dashboard" ? "/dashboard" : "/",
-                    { replace: true },
-                );
+                await apiRequest("/api/settings", { token: result.access_token });
+                navigate("/dashboard", { replace: true });
             } catch (settingsError) {
-                navigate("/", {
+                navigate("/dashboard", {
                     replace: true,
                     state: {
                         settingsError: `Signed in, but your landing-page preference could not be loaded: ${settingsError.message}`,

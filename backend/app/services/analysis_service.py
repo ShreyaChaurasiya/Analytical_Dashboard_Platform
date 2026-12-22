@@ -225,8 +225,40 @@ def _build_insights(data: pd.DataFrame, columns: list[dict], measure_column: str
     return insights
 
 
-def _detect_target(data: pd.DataFrame, columns: list[dict]) -> tuple[str | None, str | None]:
+def _detect_target(
+    data: pd.DataFrame,
+    columns: list[dict],
+    selected_target_column: str | None = None,
+) -> tuple[str | None, str | None]:
     preferred_terms = ("depression", "depressed", "attack", "outcome", "target", "label", "class", "response")
+    if selected_target_column:
+        column = next((item for item in columns if item["name"] == selected_target_column), None)
+        if column is None:
+            raise ValueError("The selected classification column is not in this dataset.")
+        if column["classification"] == "identifier" or not 2 <= column["unique_count"] <= 20:
+            raise ValueError("Choose a non-identifier column with 2 to 20 distinct values.")
+        values = data[selected_target_column].dropna().astype(str).str.strip()
+        positive = next(
+            (
+                value for value in values.unique()
+                if value.casefold() in {"yes", "true", "1", "positive", "depressed", "at risk"}
+                or any(
+                    term in value.casefold()
+                    for term in (
+                        "attack", "attacked", "malicious", "ddos", "dos",
+                        "malware", "intrusion", "exploit", "phishing",
+                        "ransomware", "portscan", "heartbleed", "infiltration",
+                        "brute force", "bot",
+                    )
+                )
+            ),
+            None,
+        )
+        positive_label = None
+        if column["unique_count"] == 2:
+            positive_label = positive or str(values.value_counts().index[-1])
+        return selected_target_column, positive_label
+
     for column in columns:
         name = column["name"]
         if (
@@ -644,7 +676,10 @@ def build_classification_model(
 
 
 def analyze_dataframe(
-    data: pd.DataFrame, *, type_overrides: dict[str, str] | None = None
+    data: pd.DataFrame,
+    *,
+    type_overrides: dict[str, str] | None = None,
+    target_column: str | None = None,
 ) -> dict:
     columns = []
     numeric_data: dict[str, pd.Series] = {}
@@ -720,7 +755,7 @@ def analyze_dataframe(
             }
         )
 
-    target_column, positive_label = _detect_target(data, columns)
+    target_column, positive_label = _detect_target(data, columns, target_column)
     year_columns = {
         name for name, values in numeric_data.items()
         if _is_calendar_year(name, values)
