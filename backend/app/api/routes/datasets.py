@@ -31,12 +31,44 @@ from app.services.validation_service import (
     DatasetPreview,
     parse_delimited_file,
 )
+from app.services.job_service import create_job
+from app.workers.tasks import process_analysis_job
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
 MAX_UPLOAD_SIZE = 1 * 1024 * 1024 * 1024
 MAX_PREVIEW_SIZE = 10 * 1024 * 1024
+
+
+def _start_backend_analysis(db: Session, dataset: Dataset, version: DatasetVersion) -> None:
+    """Run the complete analysis pipeline after upload.
+
+    Celery remains the preferred path for large datasets. The local apply
+    fallback keeps development usable when Redis or a worker is unavailable;
+    the processing still runs entirely in the backend.
+    """
+    job = create_job(
+        db,
+        user_id=dataset.owner_id,
+        dataset_id=dataset.id,
+        dataset_version_id=version.id,
+    )
+    db.commit()
+    try:
+        queued_task = process_analysis_job.apply_async(
+            args=[job.id], task_id=job.celery_task_id
+        )
+        job.celery_task_id = queued_task.id
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.warning(
+            "Redis/Celery unavailable for dataset %s; running the backend analysis pipeline locally.",
+            dataset.id,
+            exc_info=True,
+        )
+        process_analysis_job.apply(args=[job.id], task_id=job.celery_task_id)
 
 
 def _validate_upload_name(file: UploadFile) -> tuple[str, str]:
@@ -201,6 +233,7 @@ async def upload_dataset(
             detail="The dataset could not be saved to the database.",
         ) from error
 
+    _start_backend_analysis(db, dataset, version)
     return response
 
 

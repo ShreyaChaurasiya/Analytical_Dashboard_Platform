@@ -23,7 +23,7 @@ function AppLayout() {
                 )}
                 <main id="main-content" className="layout-content"><Outlet /></main>
             </div>
-            {!isDashboard && !isSettings && <Footer variant="app" />}
+            {!isSettings && <Footer variant="app" />}
         </div>
     );
 }

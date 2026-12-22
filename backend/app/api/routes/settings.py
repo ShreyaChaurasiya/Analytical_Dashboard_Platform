@@ -78,6 +78,7 @@ def _settings_response(user: User) -> UserSettingsResponse:
         account_type=user.account_type,
         organization=user.organization,
         job_title=user.job_title,
+        profile_picture=(user.preferences or {}).get("profile_picture"),
         account_status=user.status,
         account_created_at=user.created_at,
         **{
@@ -105,6 +106,10 @@ def update_profile(
     current_user.phone = changes["phone"]
     current_user.organization = changes["organization"]
     current_user.job_title = changes["job_title"]
+    current_user.preferences = {
+        **(current_user.preferences or {}),
+        "profile_picture": changes["profile_picture"],
+    }
     try:
         db.commit()
         db.refresh(current_user)

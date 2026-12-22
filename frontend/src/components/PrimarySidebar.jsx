@@ -15,7 +15,6 @@ function PrimarySidebar({
         { label: "Quality checks", to: "/quality" },
         { label: "Reports", to: "/reports" },
         { label: "About", to: "/about" },
-        { label: "Help", to: "/help" },
         ...(includeSettings ? [{ label: "Settings", to: "/settings" }] : []),
     ];
 

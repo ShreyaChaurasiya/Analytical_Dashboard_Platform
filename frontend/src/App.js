@@ -7,7 +7,8 @@ import LoginOtp from "./pages/LoginOtp";
 import ForgetPassword from "./pages/ForgetPassword";
 import ResetPassword from "./pages/ResetPassword";
 import Registration from "./pages/Registration";
-import Home from "./pages/Home";
+import Home, { PublicDataExample } from "./pages/Home";
+import PublicExamples from "./pages/PublicExamples";
 import Dashboard from "./pages/Dashboard";
 import Upload from "./pages/Upload";
 import Reports from "./pages/Reports";
@@ -15,7 +16,6 @@ import Datasets from "./pages/Datasets";
 import Datasetdetails from "./pages/Datasetdetails";
 import Quality from "./pages/Quality";
 import About from "./pages/About";
-import Help from "./pages/Help";
 import Settings from "./pages/Settings";
 import "./App.css";
 
@@ -62,6 +62,8 @@ function App() {
     <Routes>
       <Route element={<AppLayout />}>
         <Route path="/" element={<Home />} />
+        <Route path="/public-examples" element={<PublicExamples />} />
+        <Route path="/public-data/:exampleKey" element={<PublicDataExample />} />
         <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
         <Route path="/upload" element={<ProtectedRoute><Upload /></ProtectedRoute>} />
         <Route path="/reports" element={<ProtectedRoute><Reports /></ProtectedRoute>} />
@@ -70,7 +72,6 @@ function App() {
         <Route path="/quality" element={<ProtectedRoute><Quality /></ProtectedRoute>} />
         <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
         <Route path="/dashboard/settings" element={<ProtectedRoute><Settings scope="dashboard" /></ProtectedRoute>} />
-        <Route path="/help" element={<Help />} />
         <Route path="/about" element={<About />} />
       </Route>
       <Route element={<AuthLayout />}>

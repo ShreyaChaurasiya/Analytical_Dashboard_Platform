@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title id="title">Analytical Dashboard Platform</title>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#173e5b"/>
+  <path d="M14 47V35h8v12zm14 0V24h8v23zm14 0V16h8v31z" fill="#e78b32"/>
+  <path d="M18 30l14-10 14 6" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

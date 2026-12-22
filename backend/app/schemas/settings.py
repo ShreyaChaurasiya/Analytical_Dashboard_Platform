@@ -56,6 +56,7 @@ class UserProfileUpdate(BaseModel):
     phone: str = Field(min_length=1, max_length=20)
     organization: str | None = Field(default=None, max_length=160)
     job_title: str | None = Field(default=None, max_length=120)
+    profile_picture: str | None = Field(default=None, max_length=1_000_000)
 
     @field_validator("full_name", "phone")
     @classmethod
@@ -72,6 +73,15 @@ class UserProfileUpdate(BaseModel):
             return None
         value = value.strip()
         return value or None
+
+    @field_validator("profile_picture")
+    @classmethod
+    def validate_profile_picture(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not value.startswith(("data:image/png;base64,", "data:image/jpeg;base64,", "data:image/webp;base64,")):
+            raise ValueError("Profile picture must be a PNG, JPEG, or WebP image.")
+        return value
 
 
 class EmailChangeStartRequest(BaseModel):
@@ -123,6 +133,7 @@ class UserSettingsResponse(BaseModel):
     account_type: str
     organization: str | None = None
     job_title: str | None = None
+    profile_picture: str | None = None
     account_status: str
     account_created_at: datetime
     theme: Theme = "light"
