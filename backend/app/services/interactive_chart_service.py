@@ -34,7 +34,7 @@ def _filtered_frame(data: pd.DataFrame, request: dict, overrides: dict[str, str]
     filtered = data.copy()
     selected_columns = [
         request.get(key)
-        for key in ("category_column", "date_column", "measure_column", "x_column", "y_column")
+        for key in ("category_column", "date_column", "measure_column", "x_column", "y_column", "z_column")
         if request.get(key)
     ]
     for column, selection in (request.get("filters") or {}).items():
@@ -68,7 +68,7 @@ def _filtered_frame(data: pd.DataFrame, request: dict, overrides: dict[str, str]
     if request.get("exclude_missing"):
         for column in selected_columns:
             values = filtered[column]
-            if overrides.get(column) == "numeric" or column in {request.get("measure_column"), request.get("x_column"), request.get("y_column")}:
+            if overrides.get(column) == "numeric" or column in {request.get("measure_column"), request.get("x_column"), request.get("y_column"), request.get("z_column")}:
                 filtered = filtered[_numeric(values).notna()]
             elif overrides.get(column) == "datetime" or column == request.get("date_column"):
                 filtered = filtered[pd.to_datetime(values, errors="coerce", format="mixed", utc=True).notna()]
@@ -157,14 +157,19 @@ def build_interactive_chart(
         return result
 
     if chart_type == "scatter":
-        x_column, y_column = request.get("x_column"), request.get("y_column")
+        x_column, y_column, z_column = request.get("x_column"), request.get("y_column"), request.get("z_column")
         if not x_column or not y_column or x_column not in data.columns or y_column not in data.columns:
             raise ValueError("Choose two numeric columns for the scatter plot.")
         x, y = _numeric(filtered[x_column]), _numeric(filtered[y_column])
-        valid = pd.DataFrame({"x": x, "y": y}).dropna()
+        coordinates = {"x": x, "y": y}
+        if z_column:
+            if z_column not in data.columns:
+                raise ValueError("Choose a numeric Z-axis column from this dataset.")
+            coordinates["z"] = _numeric(filtered[z_column])
+        valid = pd.DataFrame(coordinates).dropna()
         if len(valid) > 5000:
             valid = valid.iloc[np.linspace(0, len(valid) - 1, 5000, dtype=int)]
-        result.update({"x_column": x_column, "y_column": y_column, "points": valid.to_dict("records"), "empty": valid.empty})
+        result.update({"x_column": x_column, "y_column": y_column, "z_column": z_column, "points": valid.to_dict("records"), "empty": valid.empty})
         return result
 
     category = request.get("category_column") or request.get("date_column")
@@ -304,7 +309,7 @@ def build_interactive_chart_from_source(
     chart_type = request["chart_type"]
     selected_columns = [
         request.get(key)
-        for key in ("category_column", "date_column", "measure_column", "x_column", "y_column")
+        for key in ("category_column", "date_column", "measure_column", "x_column", "y_column", "z_column")
         if request.get(key)
     ]
     total_rows = 0
@@ -385,13 +390,20 @@ def build_interactive_chart_from_source(
             continue
 
         if chart_type == "scatter":
-            x_column, y_column = request.get("x_column"), request.get("y_column")
+            x_column, y_column, z_column = request.get("x_column"), request.get("y_column"), request.get("z_column")
             if not x_column or not y_column:
                 raise ValueError("Choose two numeric columns for the scatter plot.")
-            valid = pd.DataFrame({"x": _numeric(filtered[x_column]), "y": _numeric(filtered[y_column])}).dropna()
-            for x_value, y_value in valid.itertuples(index=False, name=None):
+            coordinates = {"x": _numeric(filtered[x_column]), "y": _numeric(filtered[y_column])}
+            if z_column:
+                if z_column not in filtered.columns:
+                    raise ValueError("Choose a numeric Z-axis column from this dataset.")
+                coordinates["z"] = _numeric(filtered[z_column])
+            valid = pd.DataFrame(coordinates).dropna()
+            for point_values in valid.itertuples(index=False, name=None):
                 seen_points += 1
-                point = {"x": float(x_value), "y": float(y_value)}
+                point = {"x": float(point_values[0]), "y": float(point_values[1])}
+                if z_column:
+                    point["z"] = float(point_values[2])
                 if len(reservoir) < 5_000:
                     reservoir.append(point)
                 else:
@@ -458,7 +470,7 @@ def build_interactive_chart_from_source(
 
     if chart_type == "scatter":
         result = _empty_stream_result(request, total_rows, filtered_rows, selected_columns)
-        result.update({"points": reservoir, "empty": not reservoir, "x_column": request.get("x_column"), "y_column": request.get("y_column")})
+        result.update({"points": reservoir, "empty": not reservoir, "x_column": request.get("x_column"), "y_column": request.get("y_column"), "z_column": request.get("z_column")})
         return result
 
     states = group_totals

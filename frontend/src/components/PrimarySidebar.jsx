@@ -1,22 +1,41 @@
 import { useState } from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink, useNavigate } from "react-router-dom";
 
 function PrimarySidebar({
     includeSettings = true,
     includeSettingsCategories = false,
     includeMainNavigation = true,
+    includeDashboardActions = false,
+    onUpload,
 }) {
     const [isOpen, setIsOpen] = useState(true);
-    const links = [
-        { label: "Home", to: "/", end: true },
-        { label: "Dashboard", to: "/dashboard" },
-        { label: "Upload dataset", to: "/upload" },
-        { label: "Datasets", to: "/datasets" },
-        { label: "Quality checks", to: "/quality" },
-        { label: "Reports", to: "/reports" },
-        { label: "About", to: "/about" },
-        ...(includeSettings ? [{ label: "Settings", to: "/settings" }] : []),
-    ];
+    const navigate = useNavigate();
+    const links = includeDashboardActions
+        ? [
+            { label: "Upload dataset", to: "/upload" },
+            { label: "Download report", to: "/reports" },
+            { label: "Settings", to: "/settings" },
+        ]
+        : [
+            { label: "Home", to: "/", end: true },
+            { label: "Dashboard", to: "/dashboard" },
+            { label: "Upload dataset", to: "/upload" },
+            { label: "Datasets", to: "/datasets" },
+            { label: "Quality checks", to: "/quality" },
+            { label: "Reports", to: "/reports" },
+            { label: "About", to: "/about" },
+            ...(includeSettings ? [{ label: "Settings", to: "/settings" }] : []),
+        ];
+
+    const handleLogout = () => {
+        try {
+            for (const key of ["adp-authenticated", "adp-access-token", "adp-refresh-token"]) {
+                window.localStorage.removeItem(key);
+            }
+        } catch { /* Continue to the login page if browser storage is unavailable. */ }
+        window.dispatchEvent(new Event("adp-auth-changed"));
+        navigate("/login", { replace: true });
+    };
 
     return (
         <>
@@ -37,7 +56,7 @@ function PrimarySidebar({
                 {includeMainNavigation && (
                     <nav className="site-primary-nav" aria-label="Workspace navigation">
                         {links.map((link) => (
-                            <NavLink
+                            link.to === "/upload" && includeDashboardActions ? <button key={link.label} className="workspace-nav-link workspace-nav-button" type="button" onClick={onUpload}>{link.label}</button> : <NavLink
                                 key={link.label}
                                 to={link.to}
                                 end={link.end}
@@ -46,6 +65,7 @@ function PrimarySidebar({
                                 {link.label}
                             </NavLink>
                         ))}
+                        {includeDashboardActions && <button className="workspace-nav-link workspace-nav-button" type="button" onClick={handleLogout}>Logout</button>}
                     </nav>
                 )}
                 {includeSettingsCategories && (

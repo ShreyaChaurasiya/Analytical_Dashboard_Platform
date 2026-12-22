@@ -116,6 +116,28 @@ def _looks_like_identifier_name(name: str) -> bool:
     )
 
 
+def _semantic_classification(name: str, values: pd.Series, inferred_type: str) -> str:
+    """Describe a column's meaning while preserving its inferred data type."""
+    lowered_name = str(name).strip().casefold().replace(" ", "_")
+    text = values.astype(str).str.strip().str.casefold()
+    if _looks_like_identifier_name(name):
+        return "identifier"
+    if any(term in lowered_name for term in ("currency", "amount", "revenue", "sales", "price", "cost", "profit", "income")):
+        return "currency"
+    if any(term in lowered_name for term in ("percent", "percentage", "rate", "ratio")) or (
+        len(text) and text.str.endswith("%").all()
+    ):
+        return "percentage"
+    if any(term in lowered_name for term in ("duration", "elapsed", "time_taken", "latency", "seconds", "minutes", "hours")):
+        return "duration"
+    if any(term in lowered_name for term in ("country", "state", "province", "city", "latitude", "longitude", "postal", "zipcode", "zip_code")):
+        return "geographic"
+    ordinal_levels = {"very low", "low", "medium", "high", "very high", "poor", "fair", "good", "excellent", "small", "large"}
+    if inferred_type == "categorical" and len(text) >= 2 and text.nunique() <= 7 and set(text.unique()).issubset(ordinal_levels):
+        return "ordinal"
+    return inferred_type
+
+
 def _is_identifier(name: str, series: pd.Series) -> bool:
     if _looks_like_identifier_name(name):
         return True
@@ -362,7 +384,7 @@ def analyze_dataframe(
                 numeric = numeric.where(np.isfinite(numeric)).dropna()
             elif inferred_type != "datetime":
                 numeric = None
-        classification = inferred_type
+        classification = _semantic_classification(str(column), non_missing, inferred_type)
 
         if inferred_type == "datetime":
             datetime_data[str(column)] = pd.to_datetime(
@@ -590,7 +612,9 @@ def analyze_dataframe(
             supporting_metrics[metric_name] = {"column": candidate["name"], "value": candidate["statistics"].get(statistic)}
     filters = _build_filters(data, columns)
     recommendations = _recommend_charts(columns, date_column, measure_column, correlations)
-    classification_model = build_classification_model(data, columns, target_column)
+    # The guided dashboard uses detected column types for chart selection and
+    # does not guess a prediction target during general dataset analysis.
+    classification_model = build_classification_model(data, columns, None)
     insights = _build_insights(data, columns, measure_column, date_column, int(data.duplicated().sum()), missing_cells)
 
     # Pre-aggregate category/measure pairs in the backend so the dashboard can

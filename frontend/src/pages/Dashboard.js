@@ -2318,13 +2318,19 @@ function Dashboard() {
     const queryIds = new URLSearchParams(location.search).get("datasets");
     const requestedIds = location.state?.datasetIds?.length
         ? location.state.datasetIds
-        : (queryIds || "").split(",");
+        : location.state?.datasetId
+            ? [location.state.datasetId]
+            : (queryIds || "").split(",");
     const datasetIds = [...new Set(requestedIds.map(String).filter(Boolean))];
     const isFolderWorkspace = new URLSearchParams(location.search).get("folder") === "1";
+    const showClassicDashboard = new URLSearchParams(location.search).get("classic") === "1";
 
-    return isFolderWorkspace || datasetIds.length > 1
-        ? <FolderDashboard datasetIds={datasetIds} location={location} />
-        : <SingleDatasetDashboard />;
+    if (isFolderWorkspace || datasetIds.length > 1) {
+        return <FolderDashboard datasetIds={datasetIds} location={location} />;
+    }
+    return showClassicDashboard
+        ? <SingleDatasetDashboard />
+        : <GuidedDashboard initialDatasetId={datasetIds[0] || ""} />;
 }
 
 export default Dashboard;

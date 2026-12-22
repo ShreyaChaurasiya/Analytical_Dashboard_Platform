@@ -75,6 +75,7 @@ class InteractiveChartRequest(BaseModel):
     measure_column: str | None = Field(default=None, max_length=255)
     x_column: str | None = Field(default=None, max_length=255)
     y_column: str | None = Field(default=None, max_length=255)
+    z_column: str | None = Field(default=None, max_length=255)
     aggregation: Literal["sum", "average", "count"] = "count"
     filters: dict[str, Any] = Field(default_factory=dict)
     exclude_missing: bool = False
