@@ -42,3 +42,21 @@ export async function analyzeDatasetInBackground(datasetId, token, onProgress) {
     );
     return { analysis, issues };
 }
+
+export async function getGuidedDashboardOptions(datasetId, token) {
+    return apiRequest(
+        `/api/analysis/datasets/${encodeURIComponent(datasetId)}/analysis/guided-options`,
+        { token },
+    );
+}
+
+export async function createGuidedDashboard(datasetId, request, token) {
+    return apiRequest(
+        `/api/analysis/datasets/${encodeURIComponent(datasetId)}/analysis/guided-dashboard`,
+        {
+            method: "POST",
+            token,
+            body: JSON.stringify(request),
+        },
+    );
+}

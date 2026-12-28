@@ -1,7 +1,7 @@
 """Analysis API response shapes."""
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -66,3 +66,88 @@ class ManualChartRequest(BaseModel):
     measure: str | None = Field(default=None, max_length=255)
     aggregation: str = Field(default="sum", pattern="^(sum|average|count|min|max)$")
     chart_type: str = Field(default="bar", pattern="^(bar|line|area|pie|donut|scatter|histogram)$")
+
+
+class GuidedDashboardColumnOption(BaseModel):
+    name: str
+    kind: Literal["categorical", "boolean", "numeric", "datetime", "empty"]
+    can_be_outcome: bool
+    can_be_topic: bool
+    values: list[str] = Field(default_factory=list)
+    default_value: str | None = None
+
+
+class GuidedDashboardOptionsResponse(BaseModel):
+    columns: list[GuidedDashboardColumnOption]
+    default_outcome_column: str | None = None
+    analysis_scope: dict[str, Any]
+
+
+GuidedChartType = Literal[
+    "bar",
+    "column",
+    "line",
+    "area",
+    "pie",
+    "donut",
+    "circle",
+    "table",
+    "lollipop",
+    "dot",
+    "radar",
+    "waffle",
+    "bubble",
+]
+
+
+class GuidedDashboardRequest(BaseModel):
+    outcome_column: str = Field(min_length=1, max_length=255)
+    outcome_value: str | None = Field(default=None, max_length=255)
+    topic_columns: list[str] = Field(min_length=1, max_length=2)
+    chart_type: GuidedChartType = "bar"
+
+
+class GuidedDashboardPoint(BaseModel):
+    label: str
+    value: float
+    records: int
+    outcome_count: int | None = None
+
+
+class GuidedDashboardComparison(BaseModel):
+    title: str
+    topic_columns: list[str]
+    points: list[GuidedDashboardPoint]
+    omitted_small_groups: int = 0
+
+
+class GuidedDashboardReversePoint(BaseModel):
+    label: str
+    value: float
+    records: int
+
+
+class GuidedDashboardReverseGroup(BaseModel):
+    outcome_value: str
+    records: int
+    points: list[GuidedDashboardReversePoint]
+
+
+class GuidedDashboardReverseComparison(BaseModel):
+    topic_columns: list[str]
+    outcome_groups: list[GuidedDashboardReverseGroup]
+    omitted_small_groups: int = 0
+
+
+class GuidedDashboardResponse(BaseModel):
+    outcome_column: str
+    outcome_value: str | None
+    outcome_kind: Literal["categorical", "boolean", "numeric", "datetime"]
+    metric: Literal["percentage", "average"]
+    chart_type: GuidedChartType
+    topic_columns: list[str]
+    comparisons: list[GuidedDashboardComparison]
+    reverse_comparisons: list[GuidedDashboardReverseComparison] = Field(default_factory=list)
+    classification_model: dict[str, Any] | None = None
+    minimum_group_size: int
+    analysis_scope: dict[str, Any]

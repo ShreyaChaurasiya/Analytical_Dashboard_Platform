@@ -139,16 +139,21 @@ test("uses dataset features for a non-outcome dashboard and keeps controls avail
 
     expect(await screen.findByRole("heading", { name: "Monthly sales" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Data catalogue" })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Choose a column to classify" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Presentation classification column")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Generate classified dashboard" })).toBeInTheDocument();
+    expect(screen.queryByText("CLASSIFICATION VIEW")).not.toBeInTheDocument();
+    expect(screen.getByText("Step 1")).toBeInTheDocument();
+    expect(screen.getByText("Step 2")).toBeInTheDocument();
+    expect(screen.getByText("Step 3")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upload dataset" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Choose a column to classify" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Presentation classification column")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Generate classified dashboard" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Dashboard filters" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Build a chart" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Customize dashboard" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Customize dashboard" })).not.toBeInTheDocument();
 });
 
-test("renders field-specific cards for a categorical-only dataset", async () => {
+test("does not render the classification view for a categorical-only dataset", async () => {
     const dataset = {
         id: 8,
         name: "Regional plans",
@@ -202,72 +207,12 @@ test("renders field-specific cards for a categorical-only dataset", async () => 
         </MemoryRouter>,
     );
 
-    expect(await screen.findByRole("heading", { name: "Choose a column to classify" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Choose a column to classify" })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByLabelText("Presentation classification column")).toHaveValue("Region"));
-    expect(screen.queryByRole("option", { name: "CustomerID" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Regional plans" })).toBeInTheDocument();
+    expect(screen.queryByText("CLASSIFICATION VIEW")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Presentation classification column")).not.toBeInTheDocument();
 });
 
-test("sends the selected outcome column when generating a classification dashboard", async () => {
-    const dataset = {
-        id: 8,
-        name: "Regional plans",
-        original_filename: "plans.csv",
-        file_type: "csv",
-        file_size: 128,
-        status: "uploaded",
-        created_at: "2026-11-05T00:00:00Z",
-        row_count: 4,
-        column_count: 2,
-        missing_cells: 0,
-        version_number: 1,
-        headers: ["Region", "Plan"],
-        preview_rows: [],
-    };
-    const analysis = {
-        id: 10,
-        dataset_id: 8,
-        created_at: "2026-11-05T00:01:00Z",
-        quality_issue_count: 0,
-        results: {
-            row_count: 4,
-            column_count: 2,
-            missing_cells: 0,
-            duplicate_rows: 0,
-            columns: [
-                { name: "Region", inferred_type: "categorical", classification: "categorical", missing_count: 0, unique_count: 2, top_values: [] },
-                { name: "Plan", inferred_type: "categorical", classification: "categorical", missing_count: 0, unique_count: 2, top_values: [] },
-            ],
-        },
-    };
-    apiRequest.mockImplementation(async (path) => {
-        if (path === "/api/datasets") return [dataset];
-        if (path === "/api/reports" || path === "/api/dashboard/exports" || path === "/api/dashboard/templates") return [];
-        if (path === "/api/settings") return { dashboard_default_dataset_id: 8, dashboard_analysis_view: "overview", dashboard_time_range: "all" };
-        if (path.endsWith("/layout")) return { title: "Regional plans", visible_widgets: [], category_column: null, numeric_column: null };
-        if (path.endsWith("/dashboard")) return dataset;
-        if (path.endsWith("/analysis")) return analysis;
-        if (path.endsWith("/issues")) return [];
-        throw new Error(`Unexpected request: ${path}`);
-    });
-
-    render(
-        <MemoryRouter initialEntries={["/dashboard"]}>
-            <Dashboard />
-        </MemoryRouter>,
-    );
-
-    expect(await screen.findByRole("heading", { name: "Choose a column to classify" })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByLabelText("Presentation classification column")).toHaveValue("Region"));
-    fireEvent.change(screen.getByLabelText("Presentation classification column"), { target: { value: "Plan" } });
-    fireEvent.click(screen.getByRole("button", { name: "Generate classified dashboard" }));
-    await waitFor(() => expect(apiRequest).toHaveBeenCalledWith(
-        "/api/analysis/datasets/8/analysis/jobs",
-        expect.objectContaining({ body: JSON.stringify({ target_column: "Plan" }) }),
-    ));
-});
-
-test("builds a target-feature dashboard for multiclass attack labels", async () => {
+test("omits the requested presentation sections for multiclass attack labels", async () => {
     const dataset = {
         id: 18,
         name: "Network traffic",
@@ -344,11 +289,20 @@ test("builds a target-feature dashboard for multiclass attack labels", async () 
         </MemoryRouter>,
     );
 
-    expect(await screen.findByRole("heading", { name: "Choose a column to classify" })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByLabelText("Presentation classification column")).toHaveValue("Label"));
-    expect(screen.getByRole("img", { name: "Label class distribution" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Protocol" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Flow Duration" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Network traffic" })).toBeInTheDocument();
+    expect(screen.queryByText("CLASSIFICATION VIEW")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Choose a column to classify" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Columns to include in the presentation")).not.toBeInTheDocument();
+    for (const section of [
+        "MAIN CATEGORY",
+        "CLASSIFICATION SUMMARY",
+        "FEATURE COMPARISON",
+        "MODEL PERFORMANCE",
+        "CONFUSION MATRIX",
+        "KEY DRIVERS",
+    ]) {
+        expect(screen.queryByText(section)).not.toBeInTheDocument();
+    }
 });
 
 test("shows a bounded exact-value chart when an older analysis has no histogram bins", async () => {
@@ -406,8 +360,9 @@ test("shows a bounded exact-value chart when an older analysis has no histogram 
         </MemoryRouter>,
     );
 
-    expect(await screen.findByRole("heading", { name: "Choose a column to classify" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Presentation classification column")).toHaveValue("");
+    expect(await screen.findByRole("heading", { name: "Legacy metrics" })).toBeInTheDocument();
+    expect(screen.queryByText("CLASSIFICATION VIEW")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Presentation classification column")).not.toBeInTheDocument();
 });
 
 
@@ -523,12 +478,12 @@ test("keeps dashboard controls available and applies filters and custom charts",
     );
 
     expect(await screen.findByRole("heading", { name: "Student records" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Choose a column to classify" })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByLabelText("Presentation classification column")).toHaveValue("wellbeing"));
-    expect(screen.getByRole("button", { name: "Generate classified dashboard" })).toBeInTheDocument();
+    expect(screen.queryByText("CLASSIFICATION VIEW")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Presentation classification column")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Generate classified dashboard" })).not.toBeInTheDocument();
 });
 
-test("generates a dashboard in a background job after the user clicks Generate dashboard", async () => {
+test("does not show classification controls for a newly uploaded dataset", async () => {
     const dataset = {
         id: 12,
         name: "New upload",
@@ -544,23 +499,8 @@ test("generates a dashboard in a background job after the user clicks Generate d
         headers: ["group"],
         preview_rows: [],
     };
-    const analysis = {
-        id: 13,
-        dataset_id: 12,
-        created_at: "2026-11-05T00:01:00Z",
-        quality_issue_count: 0,
-        results: {
-            row_count: 1,
-            column_count: 1,
-            missing_cells: 0,
-            duplicate_rows: 0,
-            columns: [],
-            correlations: {},
-        },
-    };
 
-    let jobStarted = false;
-    apiRequest.mockImplementation(async (path, options = {}) => {
+    apiRequest.mockImplementation(async (path) => {
         if (path === "/api/datasets") return [dataset];
         if (path === "/api/reports" || path === "/api/dashboard/exports") return [];
         if (path === "/api/settings") {
@@ -578,13 +518,7 @@ test("generates a dashboard in a background job after the user clicks Generate d
             distribution_chart: "bar",
         };
         if (path.endsWith("/dashboard")) return dataset;
-        if (path.endsWith("/analysis/jobs")) {
-            jobStarted = true;
-            return { id: "job-12", dataset_id: 12, status: "queued" };
-        }
-        if (path === "/api/jobs/job-12") return { status: "done" };
-        if (path.includes("/analysis?job_id=")) return analysis;
-        if (path.endsWith("/analysis")) return jobStarted ? analysis : null;
+        if (path.endsWith("/analysis")) return null;
         if (path.endsWith("/issues")) return [];
         throw new Error(`Unexpected request: ${path}`);
     });
@@ -596,21 +530,9 @@ test("generates a dashboard in a background job after the user clicks Generate d
     );
 
     await screen.findByRole("heading", { name: "New upload" });
-    const generateButton = await screen.findByRole("button", { name: "Generate classified dashboard" });
-    expect(apiRequest.mock.calls.some(([path, options]) => path.endsWith("/analysis") && options?.method === "POST")).toBe(false);
-    fireEvent.click(generateButton);
-
-    expect(apiRequest).toHaveBeenCalledWith(
-        "/api/analysis/datasets/12/analysis/jobs",
-        expect.objectContaining({ method: "POST" }),
-    );
-    await waitFor(() => expect(apiRequest).toHaveBeenCalledWith(
-        "/api/jobs/job-12",
-        expect.objectContaining({ token: null }),
-    ), { timeout: 3000 });
-    await waitFor(() => {
-        expect(screen.getByRole("button", { name: "Generate classified dashboard" })).toBeInTheDocument();
-    }, { timeout: 3000 });
+    expect(screen.queryByText("CLASSIFICATION VIEW")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Generate classified dashboard" })).not.toBeInTheDocument();
+    expect(apiRequest.mock.calls.some(([path]) => path.endsWith("/analysis/jobs"))).toBe(false);
 });
 
 test("generates folder dashboards in background without showing processing details", async () => {

@@ -86,14 +86,20 @@ function MonthlyRainfallChart() {
     const y = (value) => 145 - (value / 320) * 120;
     const line = (key) => rainfall.map((item, index) => `${index === 0 ? "M" : "L"}${x[index]},${y(item[key]).toFixed(1)}`).join(" ");
     return <>
+        <div className="rain-chart-unit">Rainfall (mm)</div>
         <div className="rain-chart-layout"><div className="rain-chart-y-axis" aria-hidden="true"><span>300</span><span>200</span><span>100</span><span>0</span></div>
-            <svg className="rain-chart-svg" viewBox="0 0 620 160" role="img" aria-label="Observed and normal monthly rainfall, June to September 2015, in millimetres.">
+            <svg className="rain-chart-svg" viewBox="0 0 620 160" preserveAspectRatio="none" role="img" aria-label="Monthly observed rainfall (solid) and normal rainfall (dashed), June to September 2015, in millimetres.">
                 {[30, 68, 106, 144].map((py) => <path key={py} className="rain-gridline" d={`M38 ${py}H605`} />)}
                 <path className="rain-series-normal" d={line("normal")} /><path className="rain-series-observed" d={line("observed")} />
+                {rainfall.map((item, index) => <circle key={`${item.month}-normal`} className="rain-normal-point" cx={x[index]} cy={y(item.normal)} r="4.5"><title>{item.month}: {item.normal} mm normal</title></circle>)}
                 {rainfall.map((item, index) => <circle key={item.month} className="rain-point" cx={x[index]} cy={y(item.observed)} r="4.5"><title>{item.month}: {item.observed} mm observed</title></circle>)}
             </svg>
         </div>
         <div className="rain-chart-axis"><span>June</span><span>July</span><span>August</span><span>September</span></div>
+        <div className="rain-chart-legend" aria-label="Chart series">
+            <span><i className="rain-chart-legend-observed" />Observed rainfall</span>
+            <span><i className="rain-chart-legend-normal" />Normal rainfall</span>
+        </div>
     </>;
 }
 

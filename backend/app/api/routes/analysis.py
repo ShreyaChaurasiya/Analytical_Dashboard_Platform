@@ -1,6 +1,8 @@
 import logging
+from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, status
+import pandas as pd
 from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -12,8 +14,17 @@ from app.models.dataset import Dataset
 from app.models.job import Job
 from app.models.quality_issue import QualityIssue
 from app.models.user import User
-from app.schemas.analysis import AnalysisFilterRequest, AnalysisResponse, AnalysisResults, ManualChartRequest
+from app.schemas.analysis import (
+    AnalysisFilterRequest,
+    AnalysisResponse,
+    AnalysisResults,
+    GuidedDashboardOptionsResponse,
+    GuidedDashboardRequest,
+    GuidedDashboardResponse,
+    ManualChartRequest,
+)
 from app.schemas.job import AnalysisJobRequest, JobResponse
+from app.services.analysis_input_service import load_analysis_input
 from app.services.analysis_service import (
     analyze_dataframe,
     build_manual_chart,
@@ -21,6 +32,10 @@ from app.services.analysis_service import (
     filter_dataframe,
 )
 from app.services.dataset_service import get_owned_dataset, latest_version
+from app.services.guided_dashboard_service import (
+    build_guided_dashboard,
+    build_guided_dashboard_options,
+)
 from app.services.job_service import create_job
 from app.services.storage_service import get_dataset_file_path
 from app.services.validation_service import load_dataset_dataframe
@@ -55,6 +70,56 @@ def _analysis_response(db: Session, analysis: Analysis) -> AnalysisResponse:
         quality_issue_count=issue_count,
         results=analysis.results,
     )
+
+
+def _load_guided_dashboard_context(
+    dataset: Dataset,
+    version_id: int,
+    file_path: str,
+    db: Session,
+) -> tuple[pd.DataFrame, list[dict[str, Any]], dict[str, Any]]:
+    analysis = db.scalar(
+        select(Analysis)
+        .where(
+            Analysis.dataset_id == dataset.id,
+            Analysis.dataset_version_id == version_id,
+        )
+        .order_by(Analysis.created_at.desc(), Analysis.id.desc())
+        .limit(1)
+    )
+
+    try:
+        path = get_dataset_file_path(file_path)
+        if not path.is_file():
+            raise OSError("The stored dataset file is missing.")
+    except (OSError, ValueError) as error:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="The stored dataset file is unavailable.",
+        ) from error
+    try:
+        loaded = load_analysis_input(path, dataset.file_type or "")
+    except (OSError, UnicodeError, ValueError) as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(error) or "The stored dataset could not be read.",
+        ) from error
+
+    data = clean_dataframe(loaded.dataframe)
+    analysis_scope = {
+        "method": "sample" if loaded.sampled else "full",
+        "total_rows": loaded.row_count,
+        "rows_analyzed": len(data),
+        "sampled": loaded.sampled,
+    }
+    columns = analysis.results.get("columns", []) if analysis is not None else []
+    known_columns = {column.get("name") for column in columns}
+    columns.extend(
+        {"name": name, "inferred_type": inferred_type}
+        for name, inferred_type in loaded.type_overrides.items()
+        if name not in known_columns
+    )
+    return data, columns, analysis_scope
 
 
 @router.post(
@@ -240,3 +305,65 @@ def create_manual_chart(
         )
     except (KeyError, TypeError, ValueError) as error:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)) from error
+
+
+@router.get(
+    "/datasets/{dataset_id}/analysis/guided-options",
+    response_model=GuidedDashboardOptionsResponse,
+)
+def get_guided_dashboard_options(
+    dataset_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> GuidedDashboardOptionsResponse:
+    dataset = get_owned_dataset(db, dataset_id, current_user.id)
+    version = latest_version(dataset)
+    if version is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Upload a dataset version before creating a guided dashboard.",
+        )
+    data, columns, analysis_scope = _load_guided_dashboard_context(
+        dataset, version.id, version.file_path, db
+    )
+    return GuidedDashboardOptionsResponse.model_validate(
+        build_guided_dashboard_options(data, columns, analysis_scope)
+    )
+
+
+@router.post(
+    "/datasets/{dataset_id}/analysis/guided-dashboard",
+    response_model=GuidedDashboardResponse,
+)
+def create_guided_dashboard(
+    dataset_id: int,
+    request: GuidedDashboardRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> GuidedDashboardResponse:
+    dataset = get_owned_dataset(db, dataset_id, current_user.id)
+    version = latest_version(dataset)
+    if version is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Upload a dataset version before creating a guided dashboard.",
+        )
+    data, columns, analysis_scope = _load_guided_dashboard_context(
+        dataset, version.id, version.file_path, db
+    )
+    try:
+        result = build_guided_dashboard(
+            data,
+            columns,
+            outcome_column=request.outcome_column,
+            outcome_value=request.outcome_value,
+            topic_columns=request.topic_columns,
+            chart_type=request.chart_type,
+            analysis_scope=analysis_scope,
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(error),
+        ) from error
+    return GuidedDashboardResponse.model_validate(result)
