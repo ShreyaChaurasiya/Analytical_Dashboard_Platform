@@ -4,16 +4,18 @@ import Header from "../components/Header";
 import Footer from "../components/Footer";
 import PrimarySidebar from "../components/PrimarySidebar";
 import DatasetUploadModal from "../components/DatasetUploadModal";
+import ScrollToTop from "../components/ScrollToTop";
 
 function AppLayout() {
     const [isUploadOpen, setIsUploadOpen] = useState(false);
     const { pathname } = useLocation();
-    const isDashboard = pathname === "/dashboard";
+    const isDashboard = pathname === "/dashboard" || pathname === "/dashboard/results";
     const isSettings = pathname === "/settings" || pathname === "/dashboard/settings";
     const hasWorkspaceSidebar = isDashboard;
 
     return (
         <div className={`layout${isDashboard ? " dashboard-layout" : ""}${isSettings ? " settings-layout-page" : ""}`}>
+            <ScrollToTop />
             {!isDashboard && !isSettings && <Header variant="app" />}
             <div className={`site-content-shell${hasWorkspaceSidebar ? " has-workspace-sidebar" : ""}`}>
                 {isDashboard && <PrimarySidebar includeDashboardActions onUpload={() => setIsUploadOpen(true)} />}

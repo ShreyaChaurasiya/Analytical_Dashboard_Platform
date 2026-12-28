@@ -5,6 +5,11 @@ import { API_BASE_URL, apiRequest } from "../api/client";
 import { runAnalysisJob } from "../api/analysis";
 import GuidedDashboard from "./GuidedDashboard";
 import DatasetUploadModal from "../components/DatasetUploadModal";
+import {
+    GuidedComparisonHeaderStep,
+    GuidedComparisonProvider,
+    GuidedComparisonSteps,
+} from "../components/GuidedComparisonBuilder";
 
 const DASHBOARD_WIDGETS = [
     { id: "custom-chart", label: "Custom X/Y chart" },
@@ -753,7 +758,6 @@ function FolderDashboard({ datasetIds, location }) {
         <main className={`workspace-page workspace-page-no-sidebar${isWorkspaceOpen ? "" : " workspace-page-collapsed"}`}>
             <aside className="workspace-sidebar" aria-label="Dashboard sections">
                 <div className="workspace-sidebar-header"><button className="workspace-hide-control" type="button" aria-label="Hide workspace" aria-expanded={isWorkspaceOpen} onClick={() => setIsWorkspaceOpen(false)}>☰</button></div>
-                <button className="workspace-nav-link workspace-nav-home" type="button" disabled>Home</button>
                 <Link className="workspace-nav-link active" to="/dashboard" aria-current="page">Dashboard</Link>
                 <button className="workspace-nav-link" type="button" onClick={() => window.print()}>Downloads</button>
                 <div className="workspace-sidebar-divider" />
@@ -868,201 +872,6 @@ function FolderDashboard({ datasetIds, location }) {
     );
 }
 
-function ClassificationPresentation({ analysis, dataset, targetCandidates, activeTargetColumn, selectedTargetColumn, setSelectedTargetColumn, runAnalysis, isAnalyzing, qualityIssues, selectedFeatureColumns, setSelectedFeatureColumns }) {
-    const results = analysis?.results || {};
-    const target = results.target;
-    const targetColumn = target?.column || activeTargetColumn?.name;
-    const effectiveTargetName = targetCandidates.find(
-        (column) => column.name === selectedTargetColumn,
-    )?.name
-        || targetCandidates.find(
-            (column) => column.name === target?.column,
-        )?.name
-        || targetCandidates.find(
-            (column) => column.name === activeTargetColumn?.name,
-        )?.name
-        || targetCandidates[0]?.name
-        || "";
-    const classEntries = Object.entries(target?.class_counts || {});
-    const classFeatureCharts = results.class_feature_charts || [];
-    const model = results.classification_model;
-    const totalRecords = Number(results.row_count || dataset?.row_count || 0);
-    const missingCells = Number(results.missing_cells || 0);
-    const qualityScore = totalRecords && results.column_count
-        ? Math.round(((totalRecords * results.column_count - missingCells) / (totalRecords * results.column_count)) * 100)
-        : null;
-    const featureChoices = targetCandidates.filter((column) => column.name !== effectiveTargetName);
-
-    return (
-        <section className="classification-presentation" aria-label="Presentation dashboard">
-            <div className="classification-presentation-setup">
-                <div>
-                    <p className="dashboard-eyebrow">CLASSIFICATION VIEW</p>
-                    <h2>Choose a column to classify</h2>
-                    <p>Column options come from the uploaded dataset. Select the field you want to present as the main category.</p>
-                </div>
-                <div className="classification-presentation-controls">
-                    <label>
-                        Dataset column
-                        <select
-                            aria-label="Presentation classification column"
-                            value={effectiveTargetName}
-                            onChange={(event) => setSelectedTargetColumn(event.target.value)}
-                            disabled={!targetCandidates.length}
-                        >
-                            {targetCandidates.map((column) => (
-                                <option key={column.name} value={column.name}>
-                                {formatColumnName(column.name)}{column.unique_count ? ` · ${column.unique_count} classes` : ""}
-                                </option>
-                            ))}
-                            {!targetCandidates.length && <option value="">No suitable columns</option>}
-                        </select>
-                    </label>
-                    <button
-                        className="workspace-primary-button"
-                        type="button"
-                        onClick={() => runAnalysis(selectedTargetColumn || activeTargetColumn?.name)}
-                        disabled={!activeTargetColumn || isAnalyzing}
-                    >
-                        {isAnalyzing ? "Generating presentation…" : "Generate classified dashboard"}
-                    </button>
-                </div>
-            </div>
-
-            {featureChoices.length > 0 && (
-                <fieldset className="presentation-feature-selector">
-                    <legend>Columns to include in the presentation</legend>
-                    <p>Select one or more uploaded columns to display as feature comparisons.</p>
-                    <div>
-                        {featureChoices.map((column) => (
-                            <label key={column.name}>
-                                <input
-                                    type="checkbox"
-                                    checked={selectedFeatureColumns.includes(column.name)}
-                                    onChange={(event) => {
-                                        setSelectedFeatureColumns((current) => event.target.checked
-                                            ? [...current, column.name]
-                                            : current.filter((name) => name !== column.name));
-                                    }}
-                                />
-                                {formatColumnName(column.name)}
-                            </label>
-                        ))}
-                    </div>
-                </fieldset>
-            )}
-
-            {analysis && (
-                <>
-                    <div className="presentation-summary-grid">
-                        <article><span>Records</span><strong>{formatValue(totalRecords)}</strong><small>In the uploaded dataset</small></article>
-                        <article><span>Dataset columns</span><strong>{formatValue(results.column_count)}</strong><small>Fields available for analysis</small></article>
-                        <article><span>Class groups</span><strong>{formatValue(target?.class_count || classEntries.length)}</strong><small>{targetColumn ? `In ${formatColumnName(targetColumn)}` : "Selected classification field"}</small></article>
-                        <article><span>Data quality</span><strong>{qualityScore === null ? "—" : `${qualityScore}%`}</strong><small>{formatValue(missingCells)} missing cells · {qualityIssues.length} findings</small></article>
-                    </div>
-
-                    {targetColumn && classEntries.length > 0 && (
-                        <div className="presentation-main-grid">
-                            <article className="presentation-panel">
-                                <div className="presentation-panel-heading">
-                                    <div><p>MAIN CATEGORY</p><h3>{formatColumnName(targetColumn)} distribution</h3></div>
-                                    <span>{formatValue(totalRecords)} records</span>
-                                </div>
-                                <div className="presentation-class-list" role="img" aria-label={`${formatColumnName(targetColumn)} class distribution`}>
-                                    {classEntries.map(([label, count], index) => {
-                                        const percentage = totalRecords ? (count / totalRecords) * 100 : 0;
-                                        return (
-                                            <div className="presentation-class-row" key={label}>
-                                                <span className="presentation-class-color" style={{ backgroundColor: CHART_COLORS[index % CHART_COLORS.length] }} />
-                                                <strong>{label}</strong>
-                                                <span className="presentation-class-track"><span style={{ width: `${percentage}%`, backgroundColor: CHART_COLORS[index % CHART_COLORS.length] }} /></span>
-                                                <b>{formatValue(count)}</b>
-                                                <small>{percentage.toFixed(1)}%</small>
-                                            </div>
-                                        );
-                                    })}
-                                </div>
-                            </article>
-
-                            <article className="presentation-panel presentation-insight-panel">
-                                <div className="presentation-panel-heading">
-                                    <div><p>CLASSIFICATION SUMMARY</p><h3>How classes appear</h3></div>
-                                </div>
-                                <p className="presentation-lead">
-                                    <strong>{formatColumnName(targetColumn)}</strong> contains {classEntries.length} observed class{classEntries.length === 1 ? "" : "es"} across {formatValue(totalRecords)} records.
-                                </p>
-                                <ul>
-                                    {classEntries.slice(0, 5).map(([label, count]) => (
-                                        <li key={label}><strong>{label}</strong>: {formatValue(count)} records ({totalRecords ? ((count / totalRecords) * 100).toFixed(1) : "0.0"}%)</li>
-                                    ))}
-                                </ul>
-                            </article>
-                        </div>
-                    )}
-
-                    {(selectedFeatureColumns.length
-                        ? classFeatureCharts.filter((chart) => selectedFeatureColumns.includes(chart.dimension))
-                        : classFeatureCharts
-                    ).length > 0 && (
-                        <div className="presentation-feature-grid">
-                            {(selectedFeatureColumns.length
-                                ? classFeatureCharts.filter((chart) => selectedFeatureColumns.includes(chart.dimension))
-                                : classFeatureCharts
-                            ).map((chart) => (
-                                <article className="presentation-panel" key={chart.dimension}>
-                                    <div className="presentation-panel-heading">
-                                        <div><p>FEATURE COMPARISON</p><h3>{chart.title}</h3></div>
-                                        <span>{formatColumnName(chart.dimension)}</span>
-                                    </div>
-                                    <ClassFeatureChart chart={chart} />
-                                </article>
-                            ))}
-                        </div>
-                    )}
-
-                    {model?.available && (
-                        <div className="presentation-model-grid">
-                            <article className="presentation-panel">
-                                <div className="presentation-panel-heading"><div><p>MODEL PERFORMANCE</p><h3>Classification results</h3></div><span>{formatValue(model.test_records)} test records</span></div>
-                                <div className="presentation-model-metrics">
-                                    <div><span>Accuracy</span><strong>{(Number(model.accuracy) * 100).toFixed(1)}%</strong></div>
-                                    <div><span>Precision</span><strong>{(Number(model.precision_weighted) * 100).toFixed(1)}%</strong></div>
-                                    <div><span>Recall</span><strong>{(Number(model.recall_weighted) * 100).toFixed(1)}%</strong></div>
-                                </div>
-                            </article>
-                            <article className="presentation-panel">
-                                <div className="presentation-panel-heading"><div><p>CONFUSION MATRIX</p><h3>Actual vs predicted</h3></div></div>
-                                <div className="classification-table-wrap">
-                                    <table className="classification-table">
-                                        <thead><tr><th>Actual \ Predicted</th>{model.classes.map((label) => <th key={label}>{label}</th>)}</tr></thead>
-                                        <tbody>{model.confusion_matrix.map((row, rowIndex) => (
-                                            <tr key={model.classes[rowIndex]}><th>{model.classes[rowIndex]}</th>{row.map((value, columnIndex) => <td key={`${rowIndex}-${columnIndex}`}>{value}</td>)}</tr>
-                                        ))}</tbody>
-                                    </table>
-                                </div>
-                            </article>
-                            {model.feature_importance?.length > 0 && (
-                                <article className="presentation-panel presentation-feature-importance">
-                                    <div className="presentation-panel-heading"><div><p>KEY DRIVERS</p><h3>Feature importance</h3></div></div>
-                                    <div className="classification-importance-list">
-                                        {model.feature_importance.slice(0, 10).map((item) => (
-                                            <div className="classification-importance-row" key={item.column}>
-                                                <span title={item.column}>{formatColumnName(item.column)}</span>
-                                                <span className="classification-importance-track"><span style={{ width: `${Math.max(2, item.importance * 100)}%` }} /></span>
-                                                <strong>{(item.importance * 100).toFixed(1)}%</strong>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </article>
-                            )}
-                        </div>
-                    )}
-                </>
-            )}
-        </section>
-    );
-}
-
 function ManualChartPreview({ chart }) {
     const points = chart?.points || [];
     if (!points.length) return <p className="dataset-chart-empty">No values are available for this chart.</p>;
@@ -1139,21 +948,15 @@ function SingleDatasetDashboard() {
     const [datasetFilter, setDatasetFilter] = useState("all");
     const [dataset, setDataset] = useState(null);
     const [analysis, setAnalysis] = useState(null);
-    const [selectedTargetColumn, setSelectedTargetColumn] = useState("");
-    const [selectedFeatureColumns, setSelectedFeatureColumns] = useState([]);
     const [qualityIssues, setQualityIssues] = useState([]);
     const [layoutDraft, setLayoutDraft] = useState(null);
     const [dashboardLayout, setDashboardLayout] = useState(null);
     const [isEditingDashboard, setIsEditingDashboard] = useState(false);
-    const [analysisMessage, setAnalysisMessage] = useState("");
     const [dashboardTemplates, setDashboardTemplates] = useState([]);
     const [dashboardTheme, setDashboardTheme] = useState("light");
     const [templateName, setTemplateName] = useState("");
     const [isSavingDashboard, setIsSavingDashboard] = useState(false);
     const [layoutMessage, setLayoutMessage] = useState("");
-    const [isAnalyzing, setIsAnalyzing] = useState(false);
-    const [analysisProgress, setAnalysisProgress] = useState(0);
-    const [analysisJobStatus, setAnalysisJobStatus] = useState("");
     const [analysisView, setAnalysisView] = useState("overview");
     const [timeRange, setTimeRange] = useState("all");
     const [isLoading, setIsLoading] = useState(true);
@@ -1242,8 +1045,6 @@ function SingleDatasetDashboard() {
 
             setDataset(null);
             setAnalysis(null);
-            setSelectedTargetColumn("");
-            setSelectedFeatureColumns([]);
             setQualityIssues([]);
             setLayoutDraft(null);
             setAnalysisFilters({});
@@ -1318,42 +1119,6 @@ function SingleDatasetDashboard() {
     }, [dataset, datasetFilter, visibleDatasets]);
 
     const analysisColumns = analysis?.results?.columns || [];
-    const targetColumnCandidates = [
-        ...analysisColumns.filter(
-            (column) => column.classification !== "identifier"
-                && column.inferred_type !== "empty"
-                && column.unique_count >= 2
-                && column.unique_count <= 20,
-        ),
-        ...(dataset?.headers || []).map((name) => ({
-            name,
-            inferred_type: "unknown",
-            classification: "unknown",
-            unique_count: null,
-        })),
-    ].filter(
-        (column, index, columns) => columns.findIndex((item) => item.name === column.name) === index,
-    );
-    const detectedTargetColumn = analysis?.results?.target?.column;
-    if (detectedTargetColumn
-        && !targetColumnCandidates.some((column) => column.name === detectedTargetColumn)) {
-        targetColumnCandidates.push({
-            name: detectedTargetColumn,
-            inferred_type: "categorical",
-            classification: "categorical",
-            unique_count: analysis?.results?.target?.class_count || 2,
-        });
-    }
-    const activeTargetColumn = targetColumnCandidates.find(
-        (column) => column.name === selectedTargetColumn,
-    ) || targetColumnCandidates.find(
-        (column) => column.name === analysis?.results?.target?.column,
-    ) || targetColumnCandidates[0];
-    useEffect(() => {
-        if (!selectedTargetColumn && activeTargetColumn?.name) {
-            setSelectedTargetColumn(activeTargetColumn.name);
-        }
-    }, [activeTargetColumn?.name, selectedTargetColumn]);
     const categoryRowCount = analysis?.results?.row_count || dataset?.row_count || 0;
     const manualChartColumns = analysisColumns.filter(
         (column) => column.inferred_type !== "empty" && column.classification !== "identifier",
@@ -1732,37 +1497,6 @@ function SingleDatasetDashboard() {
         }
     };
 
-    const runAnalysis = useCallback(async (targetColumn = null) => {
-        if (datasetFilter === "all") {
-            setAnalysisMessage("Select a dataset from the Dataset filter before running analysis.");
-            return;
-        }
-
-        setIsAnalyzing(true);
-        setAnalysisProgress(0);
-        setAnalysisJobStatus("queued");
-        setError("");
-        try {
-            const token = window.localStorage.getItem("adp-access-token");
-            const result = await runAnalysisJob(datasetFilter, token, (job) => {
-                setAnalysisProgress(job.progress || 0);
-                setAnalysisJobStatus(job.status || "running");
-            }, targetColumn);
-            const issues = await apiRequest(
-                `/api/quality/datasets/${encodeURIComponent(datasetFilter)}/issues`,
-                { token },
-            );
-            setAnalysis(result);
-            setQualityIssues(issues);
-            setAnalysisProgress(100);
-            setAnalysisJobStatus("done");
-        } catch (analysisError) {
-            setError(analysisError.message || "The dataset could not be analyzed.");
-        } finally {
-            setIsAnalyzing(false);
-        }
-    }, [datasetFilter]);
-
     const applyAnalysisFilters = async () => {
         if (datasetFilter === "all") return;
         setIsApplyingFilters(true);
@@ -1848,7 +1582,6 @@ function SingleDatasetDashboard() {
         <main className={`workspace-page workspace-page-empty${isWorkspaceOpen ? "" : " workspace-page-collapsed"}`}>
             <aside className="workspace-sidebar" aria-label="Dashboard sections">
                 <div className="workspace-sidebar-header"><button className="workspace-hide-control" type="button" aria-label="Hide workspace" aria-expanded={isWorkspaceOpen} onClick={() => setIsWorkspaceOpen(false)}>☰</button></div>
-                <button className="workspace-nav-link workspace-nav-home" type="button" disabled>Home</button>
                 <Link className="workspace-nav-link active" to="/dashboard" aria-current="page">Dashboard</Link>
                 <div className="workspace-download-menu">
                     <button className="workspace-nav-link" type="button" aria-expanded={isDownloadOpen} onClick={() => setIsDownloadOpen((open) => !open)}>Downloads</button>
@@ -1895,6 +1628,10 @@ function SingleDatasetDashboard() {
             {!isWorkspaceOpen && <button className="workspace-show-control" type="button" aria-label="Show workspace" onClick={() => setIsWorkspaceOpen(true)}>☰</button>}
 
             <section className="workspace-main">
+                <GuidedComparisonProvider
+                    datasetId={dataset && datasetFilter !== "all" ? dataset.id : null}
+                    datasetName={dataset?.name}
+                >
                 <div className="workspace-topbar">
                     <div className="workspace-heading-copy">
                         <nav className="workspace-breadcrumb" aria-label="Breadcrumb">
@@ -1923,6 +1660,7 @@ function SingleDatasetDashboard() {
                     </div>
                 </div>
 
+                <GuidedComparisonHeaderStep />
                 <div className="workspace-filterbar workspace-filterbar-expanded dashboard-filterbar" aria-label="Dashboard filters">
                     <label id="dataset-filter">Dataset<select aria-label="Dataset" value={datasetFilter} onChange={(event) => setDatasetFilter(event.target.value)} disabled={isLoading}>
                         <option value="all">All uploaded datasets</option>
@@ -1944,32 +1682,13 @@ function SingleDatasetDashboard() {
                 {error && <section className="analysis-progress-card" role="alert"><div className="analysis-progress-copy"><div><strong>Dashboard data could not be loaded</strong><p>{error}</p></div></div><button className="panel-link" type="button" onClick={() => setRefreshKey((key) => key + 1)}>Try again</button></section>}
                 {location.state?.uploadFailures?.length > 0 && !location.state?.uploadSummary && location.state.uploadFailures.map((failure, index) => <p className="upload-message upload-error" role="alert" key={`${failure}-${index}`}>{failure}</p>)}
 
-                {<div className="workspace-content-grid dataset-dashboard-grid dashboard-controls-grid">
-                    <ClassificationPresentation
-                        analysis={analysis}
-                        dataset={dataset}
-                        targetCandidates={targetColumnCandidates}
-                        activeTargetColumn={activeTargetColumn}
-                        selectedTargetColumn={selectedTargetColumn}
-                        setSelectedTargetColumn={setSelectedTargetColumn}
-                        runAnalysis={runAnalysis}
-                        isAnalyzing={isAnalyzing}
-                        qualityIssues={qualityIssues}
-                        selectedFeatureColumns={selectedFeatureColumns}
-                        setSelectedFeatureColumns={setSelectedFeatureColumns}
-                    />
-                </div>}
+                <GuidedComparisonSteps />
                 {location.state?.uploadSummary && !analysis && <section className="analysis-progress-card" role="status">
                     <div className="analysis-progress-copy"><div><strong>Upload complete</strong><p>{location.state.uploadSummary}</p>
                         {location.state.uploadFailures?.map((failure, index) => <p key={`${failure}-${index}`}>{failure}</p>)}
                     </div></div>
                 </section>}
-                {isAnalyzing && <section className="analysis-progress-card" role="status" aria-live="polite">
-                    <div className="analysis-progress-copy"><div><strong>{analysisJobStatus === "queued" ? "Analysis queued" : "Analyzing dataset"}</strong><p>Approximately {analysisProgress}% complete. You can keep this page open while the worker processes the file.</p></div><strong>{analysisProgress}%</strong></div>
-                    <progress max="100" value={analysisProgress} aria-label="Analysis progress" />
-                </section>}
                 {analysis?.results?.analysis_scope?.sampled && <p className="analysis-progress-card" role="note">Row and missing-value counts cover the full dataset. Distributions, correlations, trends, duplicate checks and outlier checks use a sample of {analysis.results.analysis_scope.rows_analyzed.toLocaleString()} rows.</p>}
-                {analysisMessage && <section className="analysis-progress-card" role="status"><div className="analysis-progress-copy"><div><strong>Analysis not started</strong><p>{analysisMessage}</p></div></div></section>}
                 {isEditingDashboard && layoutDraft && <section className="dashboard-editor" aria-label="Customize dashboard">
                     <div className="dashboard-editor-heading"><div><h2>Customize dashboard</h2><p>Choose a title, charts, and columns. Changes are saved to your account.</p></div></div>
                     <label className="dashboard-editor-title">Dashboard title
@@ -2530,6 +2249,7 @@ function SingleDatasetDashboard() {
                         </article>}
                     </div>
                 ))}
+                </GuidedComparisonProvider>
             </section>
             <DatasetUploadModal open={isUploadOpen} onClose={() => setIsUploadOpen(false)} />
         </main>

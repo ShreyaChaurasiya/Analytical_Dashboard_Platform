@@ -29,6 +29,22 @@ test("shows Login before sign-in and hides it after sign-in", () => {
   expect(within(publicMainNavigation).queryByRole("link", { name: "Settings" })).not.toBeInTheDocument();
 });
 
+test("resets the page scroll when navigating to another route", () => {
+  window.localStorage.clear();
+  const scrollTo = window.scrollTo;
+  render(
+    <MemoryRouter initialEntries={["/"]}>
+      <App />
+    </MemoryRouter>,
+  );
+  scrollTo.mockClear();
+
+  const mainNavigation = screen.getByRole("navigation", { name: "Main navigation" });
+  fireEvent.click(within(mainNavigation).getByRole("link", { name: "About" }));
+
+  expect(scrollTo).toHaveBeenCalledWith(0, 0);
+});
+
 test("redirects unauthenticated dashboard visitors to login", () => {
   window.localStorage.clear();
   render(
@@ -637,9 +653,15 @@ test("applies saved dashboard defaults when the dashboard opens", async () => {
   ["Dashboard", "Settings"].forEach((label) => {
     expect(within(dashboardNavigation).getByRole("link", { name: label })).toBeInTheDocument();
   });
-  expect(within(dashboardNavigation).getByRole("button", { name: "Home" })).toBeDisabled();
+  expect(within(dashboardNavigation).queryByRole("button", { name: "Home" })).not.toBeInTheDocument();
   expect(within(dashboardNavigation).getByRole("button", { name: "Downloads" })).toBeInTheDocument();
   expect(within(dashboardNavigation).getByRole("button", { name: "Logout" })).toBeInTheDocument();
+  const dashboardNavigationOrder = Array.from(dashboardNavigation.children)
+    .filter((element) => element.matches(".workspace-nav-link, .workspace-download-menu, .workspace-sidebar-divider"))
+    .map((element) => element.classList.contains("workspace-sidebar-divider")
+      ? "|"
+      : element.textContent.trim());
+  expect(dashboardNavigationOrder).toEqual(["Dashboard", "Downloads", "|", "Settings"]);
   expect(within(dashboardNavigation).queryByRole("link", { name: "About" })).not.toBeInTheDocument();
   window.localStorage.clear();
 });

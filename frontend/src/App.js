@@ -10,6 +10,7 @@ import Registration from "./pages/Registration";
 import Home, { PublicDataExample } from "./pages/Home";
 import PublicExamples from "./pages/PublicExamples";
 import Dashboard from "./pages/Dashboard";
+import GuidedDashboardResultsPage from "./pages/GuidedDashboardResultsPage";
 import About from "./pages/About";
 import Settings from "./pages/Settings";
 import "./App.css";
@@ -66,6 +67,7 @@ function App() {
         <Route path="/public-examples" element={<PublicOnlyRoute><PublicExamples /></PublicOnlyRoute>} />
         <Route path="/public-data/:exampleKey" element={<PublicOnlyRoute><PublicDataExample /></PublicOnlyRoute>} />
         <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+        <Route path="/dashboard/results" element={<ProtectedRoute><GuidedDashboardResultsPage /></ProtectedRoute>} />
         <Route path="/upload" element={<RestrictedAuthenticatedRoute />} />
         <Route path="/reports" element={<RestrictedAuthenticatedRoute />} />
         <Route path="/datasets" element={<RestrictedAuthenticatedRoute />} />

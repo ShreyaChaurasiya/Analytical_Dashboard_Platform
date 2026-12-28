@@ -1,11 +1,42 @@
 import unittest
+from unittest.mock import patch
 
 import pandas as pd
+from scipy import sparse
+from sklearn import ensemble
 
 from app.services.analysis_service import analyze_dataframe
 
 
 class MeasureAnalysisTests(unittest.TestCase):
+    def test_classification_keeps_high_cardinality_date_features_sparse(self):
+        class SparseInputClassifier(ensemble.RandomForestClassifier):
+            def fit(self, features, target):
+                assert sparse.issparse(features)
+                self.classes_ = list(dict.fromkeys(target.tolist()))
+                self._feature_importances = [1.0] * features.shape[1]
+                return self
+
+            def predict(self, features):
+                return [self.classes_[0]] * features.shape[0]
+
+            @property
+            def feature_importances_(self):
+                return self._feature_importances
+
+        with patch("sklearn.ensemble.RandomForestClassifier", SparseInputClassifier):
+            data = pd.DataFrame(
+                {
+                    "PaidAt": pd.date_range("2025-01-01", periods=90, freq="h").astype(str),
+                    "Status": ["paid", "pending"] * 45,
+                    "Amount": range(90),
+                    "Method": ["card", "cash", "bank"] * 30,
+                }
+            )
+            results = analyze_dataframe(data, target_column="Method")
+
+        self.assertTrue(results["classification_model"]["available"])
+
     def test_builds_measure_segments_without_using_identifiers_as_groups(self):
         data = pd.DataFrame(
             {

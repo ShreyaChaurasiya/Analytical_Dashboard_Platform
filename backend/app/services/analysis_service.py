@@ -550,6 +550,7 @@ def build_classification_model(
     data: pd.DataFrame,
     columns: list[dict],
     target_column: str | None,
+    feature_columns: list[str] | None = None,
 ) -> dict:
     """Train a bounded backend classifier for a detected categorical target."""
     unavailable = {"available": False, "target_column": target_column}
@@ -565,16 +566,28 @@ def build_classification_model(
     if class_counts.min() < 4:
         return {**unavailable, "reason": "Each target class needs at least four records for a reliable split."}
 
-    feature_columns = [
-        column["name"]
-        for column in columns
-        if column["name"] != target_column
-        and column["classification"] != "identifier"
-        and column["inferred_type"] != "empty"
-        and column["name"] in data.columns
-    ]
+    metadata_by_name = {column["name"]: column for column in columns}
+    if feature_columns is None:
+        feature_columns = [
+            column["name"]
+            for column in columns
+            if column["name"] != target_column
+            and column["classification"] != "identifier"
+            and column["inferred_type"] != "empty"
+            and column["name"] in data.columns
+        ]
+    else:
+        feature_columns = [
+            name
+            for name in feature_columns
+            if name != target_column
+            and name in data.columns
+            and name in metadata_by_name
+            and metadata_by_name[name]["classification"] != "identifier"
+            and metadata_by_name[name]["inferred_type"] != "empty"
+        ]
     if not feature_columns:
-        return {**unavailable, "reason": "No non-identifier feature columns were available."}
+        return {**unavailable, "reason": "No supported comparison columns were available."}
 
     try:
         from sklearn.compose import ColumnTransformer
@@ -606,9 +619,9 @@ def build_classification_model(
 
     numeric_pipeline = Pipeline([("imputer", SimpleImputer(strategy="median"))])
     try:
-        encoder = OneHotEncoder(handle_unknown="ignore", sparse_output=False)
+        encoder = OneHotEncoder(handle_unknown="ignore", sparse_output=True)
     except TypeError:
-        encoder = OneHotEncoder(handle_unknown="ignore", sparse=False)
+        encoder = OneHotEncoder(handle_unknown="ignore", sparse=True)
     categorical_pipeline = Pipeline([
         ("imputer", SimpleImputer(strategy="most_frequent")),
         ("encoder", encoder),
