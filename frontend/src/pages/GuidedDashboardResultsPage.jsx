@@ -1,8 +1,10 @@
+import { useEffect, useRef } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { GuidedComparisonAnswers } from "../components/GuidedComparisonBuilder";
 
 function GuidedDashboardResultsPage() {
     const { state } = useLocation();
+    const hasAutoPrinted = useRef(false);
     const {
         datasetId,
         datasetName,
@@ -11,16 +13,23 @@ function GuidedDashboardResultsPage() {
         topicOptions,
         chartType,
     } = state || {};
+    const generatedDashboard = {
+        datasetId,
+        datasetName,
+        dashboard,
+        scope,
+        topicOptions,
+        chartType: chartType || dashboard?.chart_type,
+    };
+
+    useEffect(() => {
+        if (!state?.autoPrint || hasAutoPrinted.current) return;
+        hasAutoPrinted.current = true;
+        window.print();
+    }, [state?.autoPrint]);
 
     return (
         <main className="workspace-page workspace-page-no-sidebar">
-            <aside className="workspace-sidebar" aria-label="Dashboard sections">
-                <div className="workspace-sidebar-header">
-                    <Link className="workspace-nav-link active" to="/dashboard" state={{ datasetId }}>
-                        Dashboard
-                    </Link>
-                </div>
-            </aside>
             <section className="workspace-main guided-dashboard-results-page">
                 <div className="workspace-topbar">
                     <div>
@@ -29,12 +38,13 @@ function GuidedDashboardResultsPage() {
                         {datasetName && <p className="workspace-subtitle">{datasetName}</p>}
                     </div>
                     <div className="workspace-actions">
-                        <Link className="workspace-analysis-button" to="/dashboard" state={{ datasetId }}>
-                            Back to comparison setup
+                        <Link
+                            className="workspace-analysis-button"
+                            to="/dashboard"
+                            state={{ datasetId, ...(dashboard ? { generatedDashboard } : {}) }}
+                        >
+                            Back to dashboard
                         </Link>
-                        {dashboard && <button className="workspace-analysis-button" type="button" onClick={() => window.print()}>
-                            Print / save dashboard
-                        </button>}
                     </div>
                 </div>
                 {dashboard ? (

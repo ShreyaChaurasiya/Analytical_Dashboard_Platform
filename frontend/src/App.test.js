@@ -623,12 +623,28 @@ test("applies saved dashboard defaults when the dashboard opens", async () => {
     dashboard_time_range: "7",
     dashboard_report_format: "xlsx",
   };
+  const generatedDashboard = {
+    datasetId: 12,
+    datasetName: "monthly.csv",
+    dashboard: {
+      chart_type: "bar",
+      outcome_column: "status",
+      outcome_value: "yes",
+      metric: "percentage",
+      topic_columns: ["region"],
+      comparisons: [],
+      reverse_comparisons: [],
+    },
+    scope: { total_rows: 1, rows_analyzed: 1, sampled: false },
+    topicOptions: [],
+    chartType: "bar",
+  };
+  const printDashboard = jest.spyOn(window, "print").mockImplementation(() => {});
   window.localStorage.setItem("adp-access-token", "test-token");
   global.fetch = jest.fn(async (url) => {
     let response = preferences;
     if (url.endsWith("/api/datasets")) response = [dataset];
     if (url.endsWith("/api/reports")) response = [];
-    if (url.endsWith("/api/dashboard/exports")) response = [];
     if (url.endsWith("/dashboard")) response = dataset;
     if (url.endsWith("/analysis")) response = null;
     return {
@@ -639,7 +655,10 @@ test("applies saved dashboard defaults when the dashboard opens", async () => {
   });
 
   render(
-    <MemoryRouter initialEntries={["/dashboard"]}>
+    <MemoryRouter initialEntries={[{
+      pathname: "/dashboard",
+      state: { datasetId: 12, generatedDashboard },
+    }]}>
       <App />
     </MemoryRouter>,
   );
@@ -654,81 +673,21 @@ test("applies saved dashboard defaults when the dashboard opens", async () => {
     expect(within(dashboardNavigation).getByRole("link", { name: label })).toBeInTheDocument();
   });
   expect(within(dashboardNavigation).queryByRole("button", { name: "Home" })).not.toBeInTheDocument();
-  expect(within(dashboardNavigation).getByRole("button", { name: "Downloads" })).toBeInTheDocument();
+  expect(within(dashboardNavigation).queryByRole("button", { name: "Downloads" })).not.toBeInTheDocument();
+  expect(within(dashboardNavigation).getByRole("button", { name: "Download generated dashboard" })).toBeEnabled();
   expect(within(dashboardNavigation).getByRole("button", { name: "Logout" })).toBeInTheDocument();
   const dashboardNavigationOrder = Array.from(dashboardNavigation.children)
-    .filter((element) => element.matches(".workspace-nav-link, .workspace-download-menu, .workspace-sidebar-divider"))
+    .filter((element) => element.matches(".workspace-nav-link, .workspace-sidebar-divider"))
     .map((element) => element.classList.contains("workspace-sidebar-divider")
       ? "|"
       : element.textContent.trim());
-  expect(dashboardNavigationOrder).toEqual(["Dashboard", "Downloads", "|", "Settings"]);
+  expect(dashboardNavigationOrder).toEqual(["Dashboard", "Download generated dashboard", "|", "Settings"]);
+  expect(global.fetch.mock.calls.some(([url]) => url.endsWith("/api/dashboard/exports"))).toBe(false);
   expect(within(dashboardNavigation).queryByRole("link", { name: "About" })).not.toBeInTheDocument();
-  window.localStorage.clear();
-});
-
-test("downloads a dashboard summary and keeps a server copy", async () => {
-  const savedExport = {
-    id: 17,
-    file_name: "adp-dashboard-summary-20261104-120000.csv",
-    created_at: "2026-11-04T12:00:00Z",
-  };
-  const fetchMock = jest.fn(async (url, options = {}) => {
-    if (url.endsWith("/api/dashboard/exports/summary") && options.method === "POST") {
-      return { ok: true, headers: { get: () => "application/json" }, json: async () => savedExport };
-    }
-    if (url.endsWith("/api/dashboard/exports/17/download")) {
-      return {
-        ok: true,
-        headers: { get: () => "text/csv" },
-        blob: async () => new Blob(["item,value"]),
-      };
-    }
-    let response = {
-      full_name: "Test User",
-      email: "test@example.com",
-      dashboard_default_dataset_id: null,
-      dashboard_analysis_view: "overview",
-      dashboard_time_range: "all",
-      dashboard_report_format: "pdf",
-    };
-    if (url.endsWith("/api/datasets") || url.endsWith("/api/reports") || url.endsWith("/api/dashboard/exports")) {
-      response = [];
-    }
-    return { ok: true, headers: { get: () => "application/json" }, json: async () => response };
-  });
-  const originalCreateObjectURL = URL.createObjectURL;
-  const originalRevokeObjectURL = URL.revokeObjectURL;
-  URL.createObjectURL = jest.fn(() => "blob:dashboard-summary");
-  URL.revokeObjectURL = jest.fn();
-  const clickLink = jest.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-  window.localStorage.setItem("adp-access-token", "test-token");
-  global.fetch = fetchMock;
-  render(
-    <MemoryRouter initialEntries={["/dashboard"]}>
-      <App />
-    </MemoryRouter>,
-  );
-
-  fireEvent.click(await screen.findByRole("button", { name: "Downloads" }));
-  fireEvent.click(screen.getByRole("button", { name: "Download summary CSV" }));
-  expect(await screen.findByRole("status")).toHaveTextContent(/saved in Dashboard downloads/);
-  expect(screen.getByRole("button", { name: savedExport.file_name })).toBeInTheDocument();
-  expect(fetchMock).toHaveBeenCalledWith(
-    expect.stringContaining("/api/dashboard/exports/summary"),
-    expect.objectContaining({
-      method: "POST",
-      body: JSON.stringify({ dataset_id: null, time_range: "all" }),
-    }),
-  );
-  expect(fetchMock).toHaveBeenCalledWith(
-    expect.stringContaining("/api/dashboard/exports/17/download"),
-    expect.objectContaining({ headers: expect.any(Object) }),
-  );
-  expect(clickLink).toHaveBeenCalled();
-
-  clickLink.mockRestore();
-  URL.createObjectURL = originalCreateObjectURL || jest.fn(() => "blob:dashboard-summary");
-  URL.revokeObjectURL = originalRevokeObjectURL || jest.fn();
+  fireEvent.click(within(dashboardNavigation).getByRole("button", { name: "Download generated dashboard" }));
+  expect(await screen.findByRole("heading", { name: "Your dashboard" })).toBeInTheDocument();
+  await waitFor(() => expect(printDashboard).toHaveBeenCalledTimes(1));
+  printDashboard.mockRestore();
   window.localStorage.clear();
 });
 

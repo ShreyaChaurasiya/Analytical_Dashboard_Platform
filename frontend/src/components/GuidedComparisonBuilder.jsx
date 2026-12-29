@@ -21,10 +21,7 @@ const CHART_CHOICES = [
     { value: "donut", label: "Donut chart", description: "Like a pie chart, it compares relative values—not parts of one total." },
     { value: "circle", label: "Circle chart", description: "Shows one circle per group; a fuller circle means a larger result." },
     { value: "table", label: "Number table", description: "Shows exact results and the number of records used for every group." },
-    { value: "lollipop", label: "Lollipop chart", description: "Uses a line and dot to show each group's result on a scale." },
     { value: "dot", label: "Dot plot", description: "Uses a dot on a scale to compare each group's result." },
-    { value: "radar", label: "Radar chart", description: "Compares relative group values around a shape; the bar chart is easier to read." },
-    { value: "waffle", label: "Waffle chart", description: "Uses filled squares to compare relative group values." },
     { value: "bubble", label: "Bubble chart", description: "Larger bubbles show larger relative group values." },
 ];
 

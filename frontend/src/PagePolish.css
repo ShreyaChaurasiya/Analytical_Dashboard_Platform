@@ -1809,8 +1809,15 @@ html[data-adp-theme="dark"] .settings-layout-page .layout-content {
 }
 
 .about-section {
+  width: auto;
+  min-width: 0;
+  box-sizing: border-box;
   padding-right: clamp(20px, 3vw, 44px);
   padding-left: clamp(20px, 3vw, 44px);
+}
+
+.about-section > * {
+  min-width: 0;
 }
 
 .about-principles {
@@ -2815,24 +2822,6 @@ html[data-adp-theme="dark"] .guided-dashboard-results-page .guided-chart-axis-la
   color: #fff;
 }
 
-.workspace-page-empty .workspace-download-menu {
-  width: 100%;
-  order: 0;
-}
-
-.workspace-page-empty .workspace-download-dropdown {
-  border-color: #79506e;
-}
-
-.workspace-page-empty .workspace-download-dropdown > button {
-  border-radius: 7px;
-  color: #f0e2eb;
-}
-
-.workspace-page-empty .workspace-download-dropdown > button:hover {
-  background: #57234b;
-}
-
 .workspace-page-empty .workspace-sidebar-divider {
   width: calc(100% - 24px);
   margin: 10px 12px;
@@ -2878,5 +2867,57 @@ html[data-adp-theme="dark"] .guided-dashboard-results-page .guided-chart-axis-la
 
   .workspace-page-empty .workspace-sidebar {
     min-height: auto;
+  }
+}
+
+@media (max-width: 720px) {
+  .workspace-page-empty > .workspace-sidebar,
+  .workspace-page-no-sidebar:has(> .folder-dashboard-main) > .workspace-sidebar {
+    display: flex;
+    width: 100%;
+    min-width: 0;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: 6px;
+    box-sizing: border-box;
+    padding: 8px;
+  }
+
+  .workspace-page-empty .workspace-sidebar-header,
+  .workspace-page-no-sidebar:has(> .folder-dashboard-main) .workspace-sidebar-header,
+  .workspace-page-empty .workspace-sidebar-divider,
+  .workspace-page-no-sidebar:has(> .folder-dashboard-main) .workspace-sidebar-divider {
+    display: none;
+  }
+
+  .workspace-page-empty .workspace-nav-link,
+  .workspace-page-no-sidebar:has(> .folder-dashboard-main) .workspace-nav-link {
+    width: auto;
+    min-width: 0;
+    min-height: 42px;
+    flex: 1 1 calc(50% - 6px);
+    box-sizing: border-box;
+    padding: 8px 10px;
+  }
+
+  .workspace-page-empty .workspace-sidebar-footer,
+  .workspace-page-no-sidebar:has(> .folder-dashboard-main) .workspace-sidebar-footer {
+    min-width: 0;
+    flex: 1 1 calc(50% - 6px);
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .workspace-page-empty .workspace-logout-button,
+  .workspace-page-no-sidebar:has(> .folder-dashboard-main) .workspace-logout-button {
+    width: 100%;
+    min-height: 42px;
+  }
+
+  .workspace-page-empty .workspace-show-control,
+  .workspace-page-no-sidebar:has(> .folder-dashboard-main) .workspace-show-control {
+    display: none;
   }
 }

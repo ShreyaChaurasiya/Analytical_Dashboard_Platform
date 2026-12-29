@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { analyzeDatasetInBackground } from "../api/analysis";
-import { API_BASE_URL, apiRequest } from "../api/client";
+import { apiRequest } from "../api/client";
 import DatasetUploadModal from "../components/DatasetUploadModal";
 import {
     GuidedComparisonHeaderStep,
@@ -923,12 +923,12 @@ function ManualChartPreview({ chart }) {
 function SingleDatasetDashboard() {
     const location = useLocation();
     const navigate = useNavigate();
+    const generatedDashboard = location.state?.generatedDashboard;
     const preferredDatasetId = location.state?.datasetId
         || new URLSearchParams(location.search).get("datasets")?.split(",")[0];
     const [datasets, setDatasets] = useState([]);
     const [accountName, setAccountName] = useState("");
     const [reports, setReports] = useState([]);
-    const [dashboardExports, setDashboardExports] = useState([]);
     const [datasetFilter, setDatasetFilter] = useState("all");
     const [dataset, setDataset] = useState(null);
     const [analysis, setAnalysis] = useState(null);
@@ -956,10 +956,6 @@ function SingleDatasetDashboard() {
     const [manualChartMessage, setManualChartMessage] = useState("");
     const [isCreatingChart, setIsCreatingChart] = useState(false);
     const [isWorkspaceOpen, setIsWorkspaceOpen] = useState(true);
-    const [isDownloadOpen, setIsDownloadOpen] = useState(false);
-    const [isExportingSummary, setIsExportingSummary] = useState(false);
-    const [exportPendingDelete, setExportPendingDelete] = useState(null);
-    const [downloadMessage, setDownloadMessage] = useState("");
     const [selectedTrendPoint, setSelectedTrendPoint] = useState(null);
     const [segmentExplorerDimension, setSegmentExplorerDimension] = useState("");
     const [segmentExplorerLabel, setSegmentExplorerLabel] = useState("");
@@ -974,17 +970,15 @@ function SingleDatasetDashboard() {
             setError("");
             try {
                 const token = window.localStorage.getItem("adp-access-token");
-                const [result, reportRows, settings, exportRows, templates] = await Promise.all([
+                const [result, reportRows, settings, templates] = await Promise.all([
                     apiRequest("/api/datasets", { token }),
                     apiRequest("/api/reports", { token }),
                     apiRequest("/api/settings", { token }),
-                    apiRequest("/api/dashboard/exports", { token }),
                     apiRequest("/api/dashboard/templates", { token }).catch(() => []),
                 ]);
                 if (!isCurrent) return;
                 setDatasets(result);
                 setReports(reportRows);
-                setDashboardExports(exportRows);
                 setDashboardTemplates(templates);
                 setAccountName(settings.full_name || settings.username || "there");
                 setAnalysisView(settings.dashboard_analysis_view);
@@ -1301,30 +1295,6 @@ function SingleDatasetDashboard() {
         },
         ] : accountMetrics;
 
-    const downloadDashboardExport = async (savedExport) => {
-        setDownloadMessage("");
-        const response = await fetch(
-            `${API_BASE_URL}/api/dashboard/exports/${encodeURIComponent(savedExport.id)}/download`,
-            {
-                headers: {
-                    Authorization: `Bearer ${window.localStorage.getItem("adp-access-token")}`,
-                },
-            },
-        );
-        if (!response.ok) {
-            const result = await response.json().catch(() => ({}));
-            throw new Error(result.detail || "The dashboard download could not be retrieved.");
-        }
-        const url = URL.createObjectURL(await response.blob());
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = savedExport.file_name;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    };
-
     const saveDashboardLayout = async (layoutToSave = layoutDraft) => {
         if (!datasetFilter || !layoutToSave) return;
         const persistedLayout = {
@@ -1434,53 +1404,6 @@ function SingleDatasetDashboard() {
         }
     };
 
-    const createDashboardExport = async () => {
-        setIsExportingSummary(true);
-        setDownloadMessage("");
-        try {
-            const savedExport = await apiRequest("/api/dashboard/exports/summary", {
-                method: "POST",
-                token: window.localStorage.getItem("adp-access-token"),
-                body: JSON.stringify({
-                    dataset_id: datasetFilter === "all" ? null : Number(datasetFilter),
-                    time_range: timeRange,
-                }),
-            });
-            setDashboardExports((current) => [savedExport, ...current]);
-            await downloadDashboardExport(savedExport);
-            setDownloadMessage("A copy was downloaded to your device and saved in Dashboard downloads.");
-        } catch (exportError) {
-            setDownloadMessage(exportError.message || "The dashboard summary could not be downloaded.");
-        } finally {
-            setIsExportingSummary(false);
-        }
-    };
-
-    const deleteDashboardExport = async () => {
-        if (!exportPendingDelete) return;
-        const exportId = exportPendingDelete.id;
-        try {
-            await apiRequest(`/api/dashboard/exports/${encodeURIComponent(exportId)}`, {
-                method: "DELETE",
-                token: window.localStorage.getItem("adp-access-token"),
-            });
-            setDashboardExports((current) => current.filter((item) => item.id !== exportId));
-            setExportPendingDelete(null);
-            setDownloadMessage("The saved dashboard copy was deleted. A copy already downloaded to your device remains there.");
-        } catch (deleteError) {
-            setDownloadMessage(deleteError.message || "The dashboard download could not be deleted.");
-        }
-    };
-
-    const retrieveDashboardExport = async (savedExport) => {
-        try {
-            await downloadDashboardExport(savedExport);
-            setDownloadMessage("A copy was downloaded to your device. The saved server copy is unchanged.");
-        } catch (downloadError) {
-            setDownloadMessage(downloadError.message || "The dashboard download could not be retrieved.");
-        }
-    };
-
     const applyAnalysisFilters = async () => {
         if (datasetFilter === "all") return;
         setIsApplyingFilters(true);
@@ -1567,36 +1490,17 @@ function SingleDatasetDashboard() {
             <aside className="workspace-sidebar" aria-label="Dashboard sections">
                 <div className="workspace-sidebar-header"><button className="workspace-hide-control" type="button" aria-label="Hide workspace" aria-expanded={isWorkspaceOpen} onClick={() => setIsWorkspaceOpen(false)}>☰</button></div>
                 <Link className="workspace-nav-link active" to="/dashboard" aria-current="page">Dashboard</Link>
-                <div className="workspace-download-menu">
-                    <button className="workspace-nav-link" type="button" aria-expanded={isDownloadOpen} onClick={() => setIsDownloadOpen((open) => !open)}>Downloads</button>
-                    {isDownloadOpen && <div className="workspace-download-dropdown">
-                        <button type="button" onClick={createDashboardExport} disabled={isExportingSummary}>
-                            {isExportingSummary ? "Saving summary…" : "Download summary CSV"}
-                        </button>
-                        {dashboardExports.length > 0 && (
-                            <div className="workspace-saved-exports">
-                                <span>Saved on this website</span>
-                                {dashboardExports.map((savedExport) => (
-                                    <div key={savedExport.id} className="workspace-saved-export">
-                                        <button type="button" onClick={() => retrieveDashboardExport(savedExport)}>
-                                            {savedExport.file_name}
-                                        </button>
-                                        {exportPendingDelete?.id === savedExport.id ? (
-                                            <span className="workspace-export-delete-confirmation">
-                                                <span>Delete server copy?</span>
-                                                <button type="button" onClick={() => setExportPendingDelete(null)}>Cancel</button>
-                                                <button type="button" onClick={deleteDashboardExport}>Confirm</button>
-                                            </span>
-                                        ) : (
-                                            <button type="button" onClick={() => setExportPendingDelete(savedExport)}>Delete</button>
-                                        )}
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                        {downloadMessage && <span className="workspace-download-status" role="status">{downloadMessage}</span>}
-                    </div>}
-                </div>
+                <button
+                    className="workspace-nav-link"
+                    type="button"
+                    disabled={!generatedDashboard}
+                    title={generatedDashboard ? "Download the generated comparison dashboard" : "Generate a chart before downloading a dashboard"}
+                    onClick={() => navigate("/dashboard/results", {
+                        state: { ...generatedDashboard, autoPrint: true },
+                    })}
+                >
+                    Download generated dashboard
+                </button>
                 <div className="workspace-sidebar-divider" />
                 <Link className="workspace-nav-link" to="/dashboard/settings">Settings</Link>
                 <div className="workspace-sidebar-footer">
@@ -1670,7 +1574,6 @@ function SingleDatasetDashboard() {
                         {location.state.uploadFailures?.map((failure, index) => <p key={`${failure}-${index}`}>{failure}</p>)}
                     </div></div>
                 </section>}
-                {analysis?.results?.analysis_scope?.sampled && <p className="analysis-progress-card" role="note">Row and missing-value counts cover the full dataset. Distributions, correlations, trends, duplicate checks and outlier checks use a sample of {analysis.results.analysis_scope.rows_analyzed.toLocaleString()} rows.</p>}
                 {isEditingDashboard && layoutDraft && <section className="dashboard-editor" aria-label="Customize dashboard">
                     <div className="dashboard-editor-heading"><div><h2>Customize dashboard</h2><p>Choose a title, charts, and columns. Changes are saved to your account.</p></div></div>
                     <label className="dashboard-editor-title">Dashboard title

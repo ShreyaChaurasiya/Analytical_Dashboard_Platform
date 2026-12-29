@@ -181,7 +181,7 @@ function renderGuidedComparison(children) {
     );
 }
 
-function renderDashboardResult(chartType, result = chartExampleDashboard) {
+function renderDashboardResult(chartType, result = chartExampleDashboard, autoPrint = false) {
     return render(
         <MemoryRouter initialEntries={[{
             pathname: "/dashboard/results",
@@ -192,6 +192,7 @@ function renderDashboardResult(chartType, result = chartExampleDashboard) {
                 scope: options.analysis_scope,
                 topicOptions: options.columns,
                 chartType,
+                autoPrint,
             },
         }]}>
             <Routes>
@@ -228,6 +229,25 @@ test.each([
     expect(screen.getByRole("region", { name: "Dashboard answer" })).toHaveTextContent(
         "Example.csv",
     );
+});
+
+test("keeps download controls off the generated results page", () => {
+    renderDashboardResult("bar");
+
+    expect(screen.queryByRole("complementary", { name: "Dashboard sections" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Download dashboard" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Download dashboard as PDF" })).not.toBeInTheDocument();
+});
+
+test("opens the generated dashboard print dialog when requested from the dashboard page", () => {
+    const printDashboard = jest.spyOn(window, "print").mockImplementation(() => {});
+    renderDashboardResult("bar", chartExampleDashboard, true);
+
+    expect(screen.getByRole("region", { name: "Dashboard answer" })).toHaveTextContent(
+        "Example.csv",
+    );
+    expect(printDashboard).toHaveBeenCalledTimes(1);
+    printDashboard.mockRestore();
 });
 
 test("line charts show full category names beneath the plot", () => {
@@ -442,7 +462,10 @@ test("generates and explains circle comparisons after choosing an outcome and tw
 
     const mainChildren = Array.from(container.querySelector(".workspace-main").children);
     const childIndex = (selector) => mainChildren.indexOf(container.querySelector(selector));
-    expect(container.querySelectorAll(".guided-chart-choices button")).toHaveLength(13);
+    expect(container.querySelectorAll(".guided-chart-choices button")).toHaveLength(10);
+    expect(screen.queryByRole("button", { name: "Lollipop chart" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Radar chart" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Waffle chart" })).not.toBeInTheDocument();
     expect(childIndex(".guided-intro-step")).toBeLessThan(childIndex(".workspace-filterbar-expanded"));
     expect(childIndex(".workspace-filterbar-expanded")).toBeLessThan(childIndex(".guided-step-one"));
     expect(childIndex(".guided-step-one")).toBeLessThan(childIndex(".guided-step-two"));
@@ -486,7 +509,7 @@ test("generates and explains circle comparisons after choosing an outcome and tw
     expect(screen.getAllByText("The same records, grouped by the result")).toHaveLength(3);
     expect(screen.getByText(/combined groups with fewer than 30 records were omitted/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("link", { name: "Back to comparison setup" }));
+    fireEvent.click(screen.getByRole("link", { name: "Back to dashboard" }));
     expect(await screen.findByText("Choose a chart style")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: "Relationship_status" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "friend_circle" }));
@@ -508,25 +531,4 @@ test("generates and explains circle comparisons after choosing an outcome and tw
     expect(screen.getByRole("img", { name: "Single: 36% (36 out of every 100 records)" })).toBeInTheDocument();
     expect(screen.getAllByRole("table", { name: "Exact comparison values" })).toHaveLength(3);
 
-    fireEvent.click(screen.getByRole("link", { name: "Back to comparison setup" }));
-    expect(await screen.findByText("Choose a chart style")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Relationship_status" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "friend_circle" }));
-    fireEvent.click(screen.getByRole("button", { name: "Radar chart" }));
-    fireEvent.click(screen.getByRole("button", { name: "Show my chart" }));
-    await waitFor(() => {
-        expect(createGuidedDashboard).toHaveBeenLastCalledWith(
-            5,
-            {
-                outcome_column: "Depression",
-                outcome_value: "Yes",
-                topic_columns: ["Relationship_status", "friend_circle"],
-                chart_type: "radar",
-            },
-            null,
-        );
-    });
-    await screen.findByRole("heading", { name: "Your dashboard" });
-    expect(container.querySelectorAll(".guided-chart-fallback")).toHaveLength(3);
-    expect(container.querySelectorAll(".guided-radar-chart")).toHaveLength(0);
 });
