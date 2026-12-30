@@ -1,10 +1,10 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import Home from "./Home";
 
 jest.mock("../api/client", () => ({ apiRequest: jest.fn() }));
 
-test("shows twenty linked open dataset examples with an upload and provenance note", () => {
+test("shows a featured dataset preview and lets visitors expand the full directory", () => {
     render(
         <MemoryRouter>
             <Home />
@@ -12,11 +12,58 @@ test("shows twenty linked open dataset examples with an upload and provenance no
     );
 
     expect(screen.getByRole("heading", { name: "20 datasets to practise with" })).toBeInTheDocument();
-    const sourceLinks = screen.getAllByRole("link", { name: "UCI page ↗" });
+    expect(screen.getByText("Showing 12 featured datasets of 20")).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: /Open source/ })).toHaveLength(12);
+
+    fireEvent.click(screen.getByRole("button", { name: "View full 20-dataset directory" }));
+
+    const sourceLinks = screen.getAllByRole("link", { name: /Open source/ });
     expect(sourceLinks).toHaveLength(20);
     expect(sourceLinks.every((link) => link.href.startsWith("https://archive.ics.uci.edu/dataset/"))).toBe(true);
-    expect(screen.getByText(/External datasets are not loaded into this account/)).toBeInTheDocument();
-    expect(screen.getByText(/ADP uploads are limited to 1 GB/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show fewer datasets" })).toBeInTheDocument();
+});
+
+test("filters dataset examples by area and search text", () => {
+    render(
+        <MemoryRouter>
+            <Home />
+        </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Education" }));
+    expect(screen.getAllByRole("link", { name: /Open source/ })).toHaveLength(2);
+    expect(screen.getByText("Showing 2 of 2 matching datasets")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "All (20)" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search 20 datasets" }), {
+        target: { value: "Student Performance" },
+    });
+
+    expect(screen.getAllByRole("link", { name: /Open source/ })).toHaveLength(1);
+    expect(screen.getByRole("row", { name: /Student Performance/ })).toBeInTheDocument();
+});
+
+test("opens a dataset source when its row is clicked or keyboard-activated", () => {
+    render(
+        <MemoryRouter>
+            <Home />
+        </MemoryRouter>,
+    );
+
+    const row = screen.getByRole("row", { name: "Open source for Student Performance" });
+    const sourceLink = within(row).getByRole("link", { name: /Open source/ });
+    const openWindow = jest.spyOn(window, "open").mockImplementation(() => null);
+
+    try {
+        fireEvent.click(within(row).getByRole("cell", { name: "Education" }));
+        expect(openWindow).toHaveBeenCalledWith(sourceLink.href, "_blank", "noopener,noreferrer");
+
+        openWindow.mockClear();
+        fireEvent.keyDown(row, { key: "Enter" });
+        expect(openWindow).toHaveBeenCalledWith(sourceLink.href, "_blank", "noopener,noreferrer");
+    } finally {
+        openWindow.mockRestore();
+    }
 });
 
 test("selecting a topic updates its chart, summary values, and source table", () => {

@@ -37,9 +37,36 @@ function About() {
           <p className="about-panel-kicker">A connected workflow</p>
           <h2>From source file to clear result</h2>
           <div className="about-workflow-list">
-            <div><span>01</span><strong>Prepare</strong><p>Upload a structured dataset and review its shape.</p></div>
-            <div><span>02</span><strong>Check</strong><p>Identify missing values, inconsistencies, and quality notes.</p></div>
-            <div><span>03</span><strong>Present</strong><p>Turn the result into a dashboard or report with source context.</p></div>
+            <div>
+              <span className="about-workflow-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                  <path d="M14 2v6h6M12 18v-6m-3 3 3-3 3 3" />
+                </svg>
+              </span>
+              <strong>Prepare</strong>
+              <p>Upload a structured dataset and review its shape.</p>
+            </div>
+            <div>
+              <span className="about-workflow-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24">
+                  <rect x="4" y="4" width="16" height="18" rx="2" />
+                  <path d="M9 4V2h6v2m-7 7 2 2 4-4m-6 7h8" />
+                </svg>
+              </span>
+              <strong>Check</strong>
+              <p>Identify missing values, inconsistencies, and quality notes.</p>
+            </div>
+            <div>
+              <span className="about-workflow-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                  <path d="M14 2v6h6m-11 5h6m-6 4h6" />
+                </svg>
+              </span>
+              <strong>Present</strong>
+              <p>Turn the result into a dashboard or report with source context.</p>
+            </div>
           </div>
         </div>
       </section>
@@ -63,7 +90,7 @@ function About() {
         </div>
       </section>
 
-      <section className="about-section">
+      <section className="about-section about-analysis-stages">
         <div className="about-section-heading">
           <p className="about-eyebrow">WHAT WE SUPPORT</p>
           <h2>Useful at every stage of an analysis</h2>

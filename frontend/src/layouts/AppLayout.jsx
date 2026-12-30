@@ -14,7 +14,7 @@ function AppLayout() {
     return (
         <div className={`layout${isDashboard ? " dashboard-layout" : ""}${isSettings ? " settings-layout-page" : ""}`}>
             <ScrollToTop />
-            {!isDashboard && !isSettings && <Header variant="app" />}
+            <Header variant="app" />
             <div className={`site-content-shell${hasWorkspaceSidebar ? " has-workspace-sidebar" : ""}`}>
                 {isSettings && pathname === "/settings" && (
                     <PrimarySidebar

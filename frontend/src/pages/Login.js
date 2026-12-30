@@ -49,7 +49,7 @@ function Login() {
     }
 
     return (
-        <main className="login-page">
+        <main className="login-page login-page-illustrated">
             <section className="login-card">
                 {location.state?.accountNotice && (
                     <p className="login-account-notice" role="status">{location.state.accountNotice}</p>
@@ -71,7 +71,10 @@ function Login() {
                         />
                     </label>
                     <label>
-                        Password
+                        <span className="login-field-heading">
+                            <span>Password</span>
+                            <Link className="login-forgot" to="/forget-password">Forgot password?</Link>
+                        </span>
                         <span className="login-password">
                             <input
                                 type={showPassword ? "text" : "password"}
@@ -94,7 +97,6 @@ function Login() {
 
                     {error && <p className="login-error" role="alert">{error}</p>}
 
-                    <Link className="login-forgot" to="/forget-password">Forgot password</Link>
                     <button className="login-submit" type="submit" disabled={isSubmitting || !captchaToken}>
                         {isSubmitting ? "Signing in…" : "Sign In"}
                     </button>
@@ -102,7 +104,7 @@ function Login() {
 
                 <div className="login-register-wrapper">
                     <p className="login-register">
-                        New user?{" "}
+                        New to the platform?{" "}
                         <Link to="/registration">Create Account</Link>
                     </p>
                 </div>

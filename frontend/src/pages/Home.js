@@ -236,6 +236,26 @@ const openDatasetExamples = [
     ["Science", "Rice (Cammeo and Osmancik)", "Compare grain shape measures by rice variety.", 545],
 ];
 
+const openDatasetFilters = [
+    { value: "all", label: "All", areas: null },
+    { value: "education", label: "Education", areas: ["Education"] },
+    { value: "finance-banking", label: "Finance & Banking", areas: ["Finance", "Banking"] },
+    { value: "environment", label: "Environment", areas: ["Environment"] },
+    { value: "health", label: "Health", areas: ["Health"] },
+    { value: "agriculture", label: "Agriculture", areas: ["Agriculture"] },
+    { value: "science", label: "Science", areas: ["Science"] },
+    { value: "retail-transport", label: "Retail & Transport", areas: ["Retail", "Transport"] },
+];
+
+function getUciDatasetUrl(name, id) {
+    const slug = name.toLowerCase()
+        .replace(/[’()]/g, "")
+        .replace(/[^a-z0-9]+/g, "+")
+        .replace(/\++/g, "+")
+        .replace(/^\+|\+$/g, "");
+    return `https://archive.ics.uci.edu/dataset/${id}/${encodeURIComponent(slug)}`;
+}
+
 function Home() {
     const location = useLocation();
     const [isAuthenticated, setIsAuthenticated] = useState(() => {
@@ -246,6 +266,17 @@ function Home() {
         }
     });
     const [settingsError] = useState(location.state?.settingsError || "");
+    const [datasetSearch, setDatasetSearch] = useState("");
+    const [datasetArea, setDatasetArea] = useState("all");
+    const [showAllDatasets, setShowAllDatasets] = useState(false);
+
+    const selectedDatasetFilter = openDatasetFilters.find((filter) => filter.value === datasetArea);
+    const matchingDatasets = openDatasetExamples.filter(([area, name, description]) => {
+        const matchesArea = !selectedDatasetFilter?.areas || selectedDatasetFilter.areas.includes(area);
+        const matchesSearch = `${area} ${name} ${description}`.toLowerCase().includes(datasetSearch.trim().toLowerCase());
+        return matchesArea && matchesSearch;
+    });
+    const displayedDatasets = showAllDatasets ? matchingDatasets : matchingDatasets.slice(0, 12);
 
     useEffect(() => {
         const refreshAuthState = () => {
@@ -325,8 +356,93 @@ function Home() {
                 </section>
 
                 <section className="home-open-datasets" id="open-datasets" aria-labelledby="open-datasets-heading">
-                    <div className="home-section-heading"><div><p className="home-section-kicker">OPEN DATA SOURCES</p><h2 id="open-datasets-heading">20 datasets to practise with</h2></div></div>
-                    <div className="home-open-datasets-wrap"><table className="home-open-datasets-table"><thead><tr><th scope="col">Area</th><th scope="col">Dataset</th></tr></thead><tbody>{openDatasetExamples.map(([area, name, , id]) => { const sourceUrl = `https://archive.ics.uci.edu/dataset/${id}/${encodeURIComponent(name.toLowerCase().replace(/[’()]/g, "").replace(/[^a-z0-9]+/g, "+").replace(/\++/g, "+").replace(/^\+|\+$/g, ""))}`; return <tr key={id} className="home-open-dataset-row" role="link" tabIndex="0" onClick={() => window.open(sourceUrl, "_blank", "noopener,noreferrer")} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); window.open(sourceUrl, "_blank", "noopener,noreferrer"); } }}><td>{area}</td><th scope="row">{name}<span className="home-open-dataset-hint">Open source ↗</span></th></tr>; })}</tbody></table></div>
+                    <div className="home-open-datasets-heading">
+                        <div>
+                            <p className="home-section-kicker">OPEN DATA SOURCES</p>
+                            <h2 id="open-datasets-heading">20 datasets to practise with</h2>
+                            <p className="home-open-datasets-intro">Browse by subject or search by name, then open a source to explore the dataset.</p>
+                        </div>
+                        <label className="home-dataset-search">
+                            <span aria-hidden="true">⌕</span>
+                            <span className="sr-only">Search 20 datasets</span>
+                            <input
+                                type="search"
+                                value={datasetSearch}
+                                onChange={(event) => setDatasetSearch(event.target.value)}
+                                placeholder="Search 20 datasets..."
+                            />
+                        </label>
+                    </div>
+                    <div className="home-dataset-filters" role="group" aria-label="Filter datasets by area">
+                        {openDatasetFilters.map((filter) => (
+                            <button
+                                type="button"
+                                key={filter.value}
+                                className={`home-dataset-filter${datasetArea === filter.value ? " is-active" : ""}`}
+                                aria-pressed={datasetArea === filter.value}
+                                onClick={() => setDatasetArea(filter.value)}
+                            >
+                                {filter.label}{filter.value === "all" ? ` (${openDatasetExamples.length})` : ""}
+                            </button>
+                        ))}
+                    </div>
+                    <div className="home-open-datasets-wrap">
+                        <table className="home-open-datasets-table">
+                            <thead>
+                                <tr><th scope="col">Area</th><th scope="col">Dataset</th><th scope="col">Source</th></tr>
+                            </thead>
+                            <tbody>
+                                {displayedDatasets.map(([area, name, , id]) => {
+                                    const sourceUrl = getUciDatasetUrl(name, id);
+                                    return (
+                                    <tr
+                                        key={id}
+                                        className="home-open-dataset-row"
+                                        tabIndex={0}
+                                        aria-label={`Open source for ${name}`}
+                                        onClick={() => window.open(sourceUrl, "_blank", "noopener,noreferrer")}
+                                        onKeyDown={(event) => {
+                                            if (event.target !== event.currentTarget) return;
+                                            if (event.key === "Enter" || event.key === " ") {
+                                                event.preventDefault();
+                                                window.open(sourceUrl, "_blank", "noopener,noreferrer");
+                                            }
+                                        }}
+                                    >
+                                        <td><span className="home-open-dataset-area">{area}</span></td>
+                                        <th scope="row">{name}</th>
+                                        <td>
+                                            <a
+                                                href={sourceUrl}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                onClick={(event) => event.stopPropagation()}
+                                            >
+                                                Open source <span aria-hidden="true">↗</span>
+                                            </a>
+                                        </td>
+                                    </tr>
+                                    );
+                                })}
+                                {displayedDatasets.length === 0 && (
+                                    <tr><td className="home-open-datasets-empty" colSpan="3">No datasets match your search. Try another name or area.</td></tr>
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+                    <div className="home-open-datasets-footer">
+                        <p aria-live="polite">
+                            {datasetSearch || datasetArea !== "all"
+                                ? `Showing ${displayedDatasets.length} of ${matchingDatasets.length} matching datasets`
+                                : `Showing ${displayedDatasets.length} featured datasets of ${openDatasetExamples.length}`}
+                        </p>
+                        {matchingDatasets.length > 12 && (
+                            <button type="button" className="home-dataset-expand" onClick={() => setShowAllDatasets((current) => !current)}>
+                                {showAllDatasets ? "Show fewer datasets" : `View full ${matchingDatasets.length}-dataset directory`}
+                                <span aria-hidden="true">{showAllDatasets ? "↑" : "→"}</span>
+                            </button>
+                        )}
+                    </div>
                 </section>
 
                 <section className="home-faq" id="home-help" aria-labelledby="home-faq-heading"><div className="home-section-heading"><div><p className="home-section-kicker">HELP &amp; SUPPORT</p><h2 id="home-faq-heading">Frequently asked questions</h2></div><p>Practical answers about accounts, data, charts, and reports.</p></div><div className="home-faq-list"><details open><summary>What kind of dataset can I analyze?</summary><p>A structured table is easiest to work with: one row per observation and one column per measure or category. Check the upload screen for file formats supported by the current build.</p></details><details><summary>How can I tell whether datasets can be compared?</summary><p>Check that they use compatible definitions, units, date ranges, and geographic coverage. If a measure or collection method changed, note that before interpreting the difference.</p></details><details><summary>What should I check before interpreting a chart?</summary><p>Read its title, axis labels, units, period, and comparison baseline. Then check the source and whether missing values or changes in coverage could affect the pattern.</p></details><details><summary>Does a trend explain what caused it?</summary><p>No. A chart can show that values changed or moved together; it does not by itself establish why. Describe the observed pattern and avoid claiming a cause without supporting evidence.</p></details><details><summary>Which file formats can I upload?</summary><p>You can upload supported CSV, Excel, JSON, Parquet, SAS, SQLite, and other data files from the upload workspace.</p></details><details><summary>How do I create a dashboard?</summary><p>Sign in, open Dashboard, upload a dataset, and choose Generate dashboard. The platform then presents charts, quality checks, and findings.</p></details><details><summary>Where can I find my reports?</summary><p>After generating a dashboard, use the report actions in the workspace to create and download a report.</p></details><details><summary>What should I do if my analysis looks wrong?</summary><p>Check column names, missing values, units, duplicate rows, and selected chart fields. Review the data-quality findings before interpreting a result.</p></details><details><summary>How do I change my temporary password?</summary><p>After your first sign-in and email OTP verification, follow the password reset prompt before opening the dashboard.</p></details></div></section>

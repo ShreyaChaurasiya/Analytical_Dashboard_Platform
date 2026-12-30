@@ -148,6 +148,21 @@ function Header({ variant = "app" }) {
                     </span>
                 </Link>
 
+                {variant === "auth" && (
+                    <nav className="site-navigation site-header-navigation" aria-label="Main navigation">
+                        {navigationLinks.map((link) => (
+                            <NavLink
+                                key={link.label}
+                                to={link.to}
+                                end={link.end}
+                                className={({ isActive }) => (isActive ? "active" : "")}
+                            >
+                                {link.label}
+                            </NavLink>
+                        ))}
+                    </nav>
+                )}
+
                 <div className="site-header-actions">
                     {!isAuthenticated && <Link className="site-auth-button" to="/login">Login</Link>}
                     {isAuthenticated ? (
@@ -159,18 +174,20 @@ function Header({ variant = "app" }) {
 
             </div>
 
-            <nav className="site-navigation site-header-navigation" aria-label="Main navigation">
-                {navigationLinks.map((link) => (
-                    <NavLink
-                        key={link.label}
-                        to={link.to}
-                        end={link.end}
-                        className={({ isActive }) => (isActive ? "active" : "")}
-                    >
-                        {link.label}
-                    </NavLink>
-                ))}
-            </nav>
+            {variant !== "auth" && (
+                <nav className="site-navigation site-header-navigation" aria-label="Main navigation">
+                    {navigationLinks.map((link) => (
+                        <NavLink
+                            key={link.label}
+                            to={link.to}
+                            end={link.end}
+                            className={({ isActive }) => (isActive ? "active" : "")}
+                        >
+                            {link.label}
+                        </NavLink>
+                    ))}
+                </nav>
+            )}
         </header>
     );
 }

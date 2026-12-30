@@ -29,6 +29,55 @@ test("shows the public landing page to visitors who are not signed in", () => {
   expect(within(publicMainNavigation).queryByRole("link", { name: "Settings" })).not.toBeInTheDocument();
 });
 
+test.each(["/login", "/registration"])("uses the shared application header on %s", (path) => {
+  window.localStorage.clear();
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <App />
+    </MemoryRouter>,
+  );
+
+  const header = document.querySelector(".site-header");
+  expect(header).toHaveClass("site-header-app");
+  const mainNavigation = within(header).getByRole("navigation", { name: "Main navigation" });
+  expect(within(mainNavigation).getByRole("link", { name: "Home" })).toHaveAttribute("href", "/");
+  expect(within(mainNavigation).getByRole("link", { name: "About" })).toHaveAttribute("href", "/about");
+});
+
+test("keeps only the copyright and legal row in the login footer", () => {
+  window.localStorage.clear();
+  render(
+    <MemoryRouter initialEntries={["/login"]}>
+      <App />
+    </MemoryRouter>,
+  );
+
+  const footer = document.querySelector(".site-footer-login");
+  expect(footer).toBeInTheDocument();
+  expect(within(footer).getByText(/Analytical Dashboard Platform, C-DAC\. All rights reserved\./)).toBeInTheDocument();
+  expect(within(footer).getByRole("navigation", { name: "Legal links" })).toBeInTheDocument();
+  ["Privacy policy", "Terms & conditions", "Cookie policy", "Security", "Accessibility statement"].forEach((label) => {
+    expect(within(footer).getByRole("link", { name: label })).toBeInTheDocument();
+  });
+  expect(within(footer).queryByRole("navigation", { name: "Explore links" })).not.toBeInTheDocument();
+  expect(screen.queryByText("Access your analytical workspace, saved datasets, and downloadable reports.")).not.toBeInTheDocument();
+  expect(document.querySelector(".login-page-illustrated")).toBeInTheDocument();
+});
+
+test("keeps the full footer on registration", () => {
+  window.localStorage.clear();
+  render(
+    <MemoryRouter initialEntries={["/registration"]}>
+      <App />
+    </MemoryRouter>,
+  );
+
+  const footer = document.querySelector(".site-footer-auth");
+  expect(footer).toBeInTheDocument();
+  expect(within(footer).getByRole("navigation", { name: "Explore links" })).toBeInTheDocument();
+  expect(document.querySelector(".registration-page-illustrated")).toBeInTheDocument();
+});
+
 test("resets the page scroll when navigating to another route", () => {
   window.localStorage.clear();
   const scrollTo = window.scrollTo;
@@ -158,6 +207,7 @@ test("saves main settings to the signed-in account", async () => {
     </MemoryRouter>,
   );
 
+  expect(document.querySelector(".site-header")).toHaveClass("site-header-app");
   expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "← Back to dashboard" })).toHaveAttribute("href", "/dashboard");
   const categoryNavigation = screen.getByRole("navigation", { name: "Settings categories" });
@@ -663,15 +713,18 @@ test("applies saved dashboard defaults when the dashboard opens", async () => {
     </MemoryRouter>,
   );
 
+  expect(document.querySelector(".site-header")).toHaveClass("site-header-app");
   await waitFor(() => {
     expect(screen.getByLabelText("Analysis view")).toHaveValue("summary");
     expect(screen.getByLabelText("Time range")).toHaveValue("7");
     expect(screen.getByLabelText("Dataset")).toHaveValue("12");
   });
   const dashboardNavigation = screen.getByRole("complementary", { name: "Dashboard sections" });
+  expect(within(dashboardNavigation).getByRole("link", { name: "Analytical Dashboard Platform" })).toHaveAttribute("href", "/dashboard");
   ["Dashboard", "Settings"].forEach((label) => {
     expect(within(dashboardNavigation).getByRole("link", { name: label })).toBeInTheDocument();
   });
+  expect(within(dashboardNavigation).getByText("Test User")).toBeInTheDocument();
   expect(within(dashboardNavigation).queryByRole("button", { name: "Home" })).not.toBeInTheDocument();
   expect(within(dashboardNavigation).queryByRole("button", { name: "Downloads" })).not.toBeInTheDocument();
   expect(within(dashboardNavigation).getByRole("button", { name: "Download generated dashboard" })).toBeEnabled();

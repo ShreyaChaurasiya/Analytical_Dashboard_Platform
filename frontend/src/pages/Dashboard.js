@@ -1220,8 +1220,19 @@ function SingleDatasetDashboard() {
     return (
         <main className={`workspace-page workspace-page-empty${isWorkspaceOpen ? "" : " workspace-page-collapsed"}`}>
             <aside className="workspace-sidebar" aria-label="Dashboard sections">
-                <div className="workspace-sidebar-header"><button className="workspace-hide-control" type="button" aria-label="Hide workspace" aria-expanded={isWorkspaceOpen} onClick={() => setIsWorkspaceOpen(false)}>☰</button></div>
-                <Link className="workspace-nav-link active" to="/dashboard" aria-current="page">Dashboard</Link>
+                <div className="workspace-sidebar-header">
+                    <Link className="workspace-sidebar-brand" to="/dashboard" aria-label="Analytical Dashboard Platform">
+                        <img src="/adp-logo.svg" alt="" />
+                        <span><strong>Analytical Platform</strong><small>C-DAC, Delhi</small></span>
+                    </Link>
+                    <button className="workspace-hide-control" type="button" aria-label="Hide workspace" aria-expanded={isWorkspaceOpen} onClick={() => setIsWorkspaceOpen(false)}>☰</button>
+                </div>
+                <Link className="workspace-nav-link active" to="/dashboard" aria-current="page">
+                    <svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor">
+                        <path d="M2 2h7v7H2V2Zm9 0h7v4h-7V2Zm0 6h7v10h-7V8ZM2 11h7v7H2v-7Z" />
+                    </svg>
+                    <span>Dashboard</span>
+                </Link>
                 <button
                     className="workspace-nav-link"
                     type="button"
@@ -1231,18 +1242,35 @@ function SingleDatasetDashboard() {
                         state: { ...generatedDashboard, autoPrint: true },
                     })}
                 >
-                    Download generated dashboard
+                    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+                        <path d="M10 2.5v9m0 0 3.5-3.5M10 11.5 6.5 8M3 13.5v3h14v-3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                    <span>Download generated dashboard</span>
                 </button>
                 <div className="workspace-sidebar-divider" />
                 <Link className="workspace-nav-link" to="/dashboard/settings">Settings</Link>
                 <div className="workspace-sidebar-footer">
+                    <div className="workspace-sidebar-profile">
+                        <span className="workspace-sidebar-avatar" aria-hidden="true">
+                            {(accountName || "U").split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}
+                        </span>
+                        <span className="workspace-sidebar-profile-copy">
+                            <strong>{accountName || "Your workspace"}</strong>
+                            <small>Workspace member</small>
+                        </span>
+                    </div>
                     <button className="workspace-logout-button" type="button" onClick={() => {
                         window.localStorage.removeItem("adp-authenticated");
                         window.localStorage.removeItem("adp-access-token");
                         window.localStorage.removeItem("adp-refresh-token");
                         window.dispatchEvent(new Event("adp-auth-changed"));
                         navigate("/login", { replace: true });
-                    }}>Logout</button>
+                    }}>
+                        <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+                            <path d="M8 3H4.5A1.5 1.5 0 0 0 3 4.5v11A1.5 1.5 0 0 0 4.5 17H8m4-3 4-4-4-4m4 4H7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                        Logout
+                    </button>
                 </div>
             </aside>
             {!isWorkspaceOpen && <button className="workspace-show-control" type="button" aria-label="Show workspace" onClick={() => setIsWorkspaceOpen(true)}>☰</button>}

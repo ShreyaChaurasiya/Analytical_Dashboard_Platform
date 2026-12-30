@@ -72,7 +72,7 @@ function Registration() {
 
     if (submitted) {
         return (
-            <main className="registration-page">
+            <main className="registration-page registration-page-illustrated">
                 <section className="registration-card registration-success" aria-labelledby="registration-success-heading">
                     <div className="registration-success-icon" aria-hidden="true">✓</div>
                     <p className="login-eyebrow">REGISTRATION RECEIVED</p>
@@ -85,7 +85,7 @@ function Registration() {
     }
 
     return (
-        <main className="registration-page">
+        <main className="registration-page registration-page-illustrated">
             <section className="registration-card" aria-labelledby="registration-heading">
                 <header className="registration-header">
                     <h1 id="registration-heading">Create your account</h1>
@@ -104,7 +104,7 @@ function Registration() {
                             <label className={`registration-choice${form.accountType === "organization" ? " is-selected" : ""}`}>
                                 <input type="radio" name="accountType" value="organization" checked={form.accountType === "organization"} onChange={updateField} />
                                 <span className="registration-choice-icon" aria-hidden="true">▦</span>
-                                <span><strong>Company</strong><small>Register for an organization</small></span>
+                                <span><strong>Organisation</strong><small>Team or institutional workspace</small></span>
                             </label>
                         </div>
                     </fieldset>
