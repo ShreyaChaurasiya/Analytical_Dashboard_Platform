@@ -132,8 +132,32 @@ class GuidedDashboardServiceTests(unittest.TestCase):
         self.assertTrue(result["classification_model"]["available"])
         self.assertEqual(result["classification_model"]["target_column"], "Depression")
         self.assertEqual(
-            {item["column"] for item in result["classification_model"]["feature_importance"]},
-            {"friend_circle"},
+            set(result["classification_model"]["feature_columns"]),
+            {"Relationship_status", "friend_circle"},
+        )
+
+    def test_classifier_uses_all_eligible_predictors_except_target_and_identifiers(self):
+        data = self._comparison_data()
+        data["Age"] = [index % 60 for index in range(len(data))]
+        data["record_id"] = range(len(data))
+        columns = self.columns + [
+            {"name": "Age", "inferred_type": "numeric", "classification": "numeric"},
+            {"name": "record_id", "inferred_type": "numeric", "classification": "identifier"},
+        ]
+
+        result = build_guided_dashboard(
+            data,
+            columns,
+            outcome_column="Depression",
+            outcome_value="Yes",
+            topic_columns=["friend_circle"],
+            chart_type="bar",
+            analysis_scope=self.analysis_scope,
+        )
+
+        self.assertEqual(
+            set(result["classification_model"]["feature_columns"]),
+            {"Relationship_status", "friend_circle", "Age"},
         )
 
     def test_builds_two_individual_comparisons_and_omits_small_combined_groups(self):

@@ -245,17 +245,37 @@ function GuidedClassificationResults({ dashboard }) {
     const model = dashboard.classification_model;
     if (!model) return null;
 
-    const features = dashboard.topic_columns.map(readableColumnName).join(", ");
+    const modelFeatures = model.feature_columns || dashboard.topic_columns;
+    const usesAllEligibleFeatures = Array.isArray(model.feature_columns);
+    const features = modelFeatures.map(readableColumnName).join(", ");
 
     return (
         <section className="guided-classification-results" aria-label="Classification results">
             <div>
-                <h3>Classification based on your selections</h3>
-                <p>
-                    Predicting <strong>{readableColumnName(dashboard.outcome_column)}</strong>
-                    {" "}using only the selected column{dashboard.topic_columns.length > 1 ? "s" : ""}:{" "}
-                    <strong>{features}</strong>.
-                </p>
+                <h3>Classification for the selected outcome</h3>
+                {model.available && (
+                    <>
+                        <p>
+                            Predicting <strong>{readableColumnName(dashboard.outcome_column)}</strong>
+                            {" "}{usesAllEligibleFeatures
+                                ? `using all ${modelFeatures.length} eligible non-identifier input columns.`
+                                : `using only the selected column${modelFeatures.length > 1 ? "s" : ""}: ${features}.`}
+                        </p>
+                        {usesAllEligibleFeatures && <details className="guided-classification-inputs">
+                            <summary>View model input columns</summary>
+                            <ul>{modelFeatures.map((column) => (
+                                <li key={column}>{readableColumnName(column)}</li>
+                            ))}</ul>
+                        </details>}
+                    </>
+                )}
+                {model.available && usesAllEligibleFeatures && (
+                    <>
+                        <p className="guided-classification-note">
+                            Exclude fields created after, or directly derived from, the outcome to avoid data leakage.
+                        </p>
+                    </>
+                )}
             </div>
             {!model.available ? (
                 <p className="guided-classification-unavailable" role="status">
@@ -302,8 +322,8 @@ function GuidedClassificationResults({ dashboard }) {
                             </div>
                         </article>
                         <article>
-                            <h4>Selected column importance</h4>
-                            <p>Relative influence used by this model; this does not prove cause.</p>
+                            <h4>Predictor importance</h4>
+                            <p>Relative influence among model inputs; this does not prove cause.</p>
                             <ul>
                                 {model.feature_importance.map((item) => (
                                     <li key={item.column}>

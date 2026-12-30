@@ -46,7 +46,6 @@ class _DashboardBarChart(Flowable):
         minimum = min(0, min(row[1] for row in self.rows))
         maximum = max(0, max(row[1] for row in self.rows))
         span = maximum - minimum or 1
-        zero_x = bar_x + bar_width * (0 - minimum) / span
         canvas.setFont("Helvetica", 7)
         for index, (label, value, detail) in enumerate(self.rows):
             y = self.height - 16 - index * 19
@@ -355,7 +354,7 @@ def _chart_data_rows(analysis: dict) -> list[dict]:
                 None,
             )
             metric_indexes = [
-                index for index, header in enumerate(headers)
+                index for index in range(len(headers))
                 if index > 0 and index != records_index
             ]
             rows.append({

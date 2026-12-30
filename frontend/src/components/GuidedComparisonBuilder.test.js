@@ -75,6 +75,7 @@ const dashboard = {
         recall_weighted: 0.8,
         train_records: 90,
         test_records: 30,
+        feature_columns: ["Relationship_status", "friend_circle"],
         classes: ["No", "Yes"],
         confusion_matrix: [[23, 0], [6, 1]],
         feature_importance: [{ column: "Relationship_status", importance: 1 }],
@@ -443,6 +444,7 @@ test("generates a dashboard when only one comparison column is selected", async 
     expect(screen.getByText(/difference is 10\.3 percentage points/)).toBeInTheDocument();
     expect(container.querySelectorAll(".guided-answer-comparison")).toHaveLength(1);
     expect(screen.getByText("View classification model results")).toBeInTheDocument();
+    expect(screen.getByText(/using all 2 eligible non-identifier input columns/)).toBeInTheDocument();
     expect(screen.queryByText(/Combined groups with fewer than/)).not.toBeInTheDocument();
 });
 

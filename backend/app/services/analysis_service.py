@@ -132,7 +132,6 @@ def _semantic_classification(name: str, values: pd.Series, inferred_type: str) -
     """Add dashboard-oriented meaning without changing the base inferred type."""
     lowered_name = str(name).strip().casefold().replace(" ", "_")
     text = values.astype(str).str.strip().str.casefold()
-    identifier_terms = ("id", "uuid", "guid", "hash", "key", "identifier", "code")
     if _looks_like_identifier_name(name):
         return "identifier"
     if any(term in lowered_name for term in ("currency", "amount", "revenue", "sales", "price", "cost", "profit", "income")):
@@ -192,7 +191,7 @@ def _build_filters(
     return filters
 
 
-def _recommend_charts(columns: list[dict], date_column: str | None, measure_column: str | None, correlations: dict) -> list[dict]:
+def _recommend_charts(columns: list[dict], date_column: str | None, measure_column: str | None) -> list[dict]:
     numeric = [column for column in columns if column["inferred_type"] == "numeric" and column["classification"] not in {"identifier"}]
     categorical = [column for column in columns if column["inferred_type"] in {"categorical", "boolean"} and column["classification"] not in {"identifier"} and 2 <= column["unique_count"] <= 20]
     recommendations = []
@@ -664,6 +663,7 @@ def build_classification_model(
             "recall_macro": round(float(recall_score(test_target, predictions, average="macro", zero_division=0)), 4),
             "train_records": int(len(train_data)),
             "test_records": int(len(test_data)),
+            "feature_columns": list(feature_columns),
             "classes": labels,
             "confusion_matrix": matrix.tolist(),
         }
@@ -973,7 +973,7 @@ def analyze_dataframe(
         columns,
         excluded_columns={target_column} if target_column else None,
     )
-    recommendations = _recommend_charts(columns, date_column, measure_column, correlations)
+    recommendations = _recommend_charts(columns, date_column, measure_column)
     classification_model = build_classification_model(data, columns, target_column)
     insights = _build_insights(data, columns, measure_column, date_column, int(data.duplicated().sum()), missing_cells)
 

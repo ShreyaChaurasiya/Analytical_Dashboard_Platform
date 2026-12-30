@@ -455,7 +455,6 @@ def build_guided_dashboard(
             data,
             columns,
             outcome_column,
-            feature_columns=topic_columns,
         )
         if metric == "percentage"
         else {
