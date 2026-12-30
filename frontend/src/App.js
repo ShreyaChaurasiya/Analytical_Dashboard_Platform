@@ -13,6 +13,11 @@ import Dashboard from "./pages/Dashboard";
 import GuidedDashboardResultsPage from "./pages/GuidedDashboardResultsPage";
 import About from "./pages/About";
 import Settings from "./pages/Settings";
+import Upload from "./pages/Upload";
+import Reports from "./pages/Reports";
+import Datasets from "./pages/Datasets";
+import Datasetdetails from "./pages/Datasetdetails";
+import Quality from "./pages/Quality";
 import "./App.css";
 
 function isAuthenticated() {
@@ -53,12 +58,6 @@ function PublicOnlyRoute({ children }) {
   return isAuthenticated() ? <Navigate to="/dashboard" replace /> : children;
 }
 
-function RestrictedAuthenticatedRoute() {
-  return isAuthenticated()
-    ? <Navigate to="/dashboard" replace />
-    : <Navigate to="/login" replace />;
-}
-
 function App() {
   return (
     <Routes>
@@ -68,11 +67,11 @@ function App() {
         <Route path="/public-data/:exampleKey" element={<PublicOnlyRoute><PublicDataExample /></PublicOnlyRoute>} />
         <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
         <Route path="/dashboard/results" element={<ProtectedRoute><GuidedDashboardResultsPage /></ProtectedRoute>} />
-        <Route path="/upload" element={<RestrictedAuthenticatedRoute />} />
-        <Route path="/reports" element={<RestrictedAuthenticatedRoute />} />
-        <Route path="/datasets" element={<RestrictedAuthenticatedRoute />} />
-        <Route path="/datasets/:datasetId" element={<RestrictedAuthenticatedRoute />} />
-        <Route path="/quality" element={<RestrictedAuthenticatedRoute />} />
+        <Route path="/upload" element={<ProtectedRoute><Upload /></ProtectedRoute>} />
+        <Route path="/reports" element={<ProtectedRoute><Reports /></ProtectedRoute>} />
+        <Route path="/datasets" element={<ProtectedRoute><Datasets /></ProtectedRoute>} />
+        <Route path="/datasets/:datasetId" element={<ProtectedRoute><Datasetdetails /></ProtectedRoute>} />
+        <Route path="/quality" element={<ProtectedRoute><Quality /></ProtectedRoute>} />
         <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
         <Route path="/dashboard/settings" element={<ProtectedRoute><Settings scope="dashboard" /></ProtectedRoute>} />
         <Route path="/about" element={<PublicOnlyRoute><About /></PublicOnlyRoute>} />
