@@ -13,6 +13,7 @@ function Login() {
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [captchaToken, setCaptchaToken] = useState("");
     const [captchaCode, setCaptchaCode] = useState("");
+    const [captchaVersion, setCaptchaVersion] = useState(0);
 
     async function handleSubmit(event) {
         event.preventDefault();
@@ -43,6 +44,9 @@ function Login() {
             });
         } catch (submitError) {
             setError(submitError.message || "Sign in failed. Please try again.");
+            if (submitError.status === 400) {
+                setCaptchaVersion((version) => version + 1);
+            }
         } finally {
             setIsSubmitting(false);
         }
@@ -90,7 +94,7 @@ function Login() {
                         </span>
                     </label>
 
-                    <Captcha code={captchaCode} onCodeChange={setCaptchaCode} onTokenChange={setCaptchaToken} />
+                    <Captcha key={captchaVersion} code={captchaCode} onCodeChange={setCaptchaCode} onTokenChange={setCaptchaToken} />
 
                     {error && <p className="login-error" role="alert">{error}</p>}
 
