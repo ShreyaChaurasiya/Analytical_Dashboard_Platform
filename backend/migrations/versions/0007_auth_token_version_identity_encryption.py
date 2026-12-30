@@ -1,6 +1,6 @@
 """Add token versioning and encrypt stored identity numbers.
 
-Revision ID: 0007_auth_token_version_identity_encryption
+Revision ID: 0007_auth_token_identity
 Revises: 0006_dashboard_export_dataset_id
 """
 
@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from app.core.identity_encryption import encrypt_identity_number
 
 
-revision = "0007_auth_token_version_identity_encryption"
+revision = "0007_auth_token_identity"
 down_revision = "0006_dashboard_export_dataset_id"
 branch_labels = None
 depends_on = None
