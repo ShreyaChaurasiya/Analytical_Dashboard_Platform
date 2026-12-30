@@ -11,12 +11,18 @@ class AnalysisColumn(BaseModel):
     inferred_type: str
     detected_type: str | None = None
     classification: str | None = None
+    date_format: str | None = None
+    date_format_ambiguous: bool = False
     missing_count: int
     missing_percentage: float = 0
     unique_count: int
-    statistics: dict[str, float] | None = None
+    statistics: dict[str, int | float] | None = None
+    statistics_scope: dict[str, Literal["full", "sample"]] = Field(default_factory=dict)
+    unique_count_scope: Literal["full", "sample"] | None = None
     histogram: list[dict[str, Any]] | None = None
+    histogram_scope: Literal["full", "sample"] | None = None
     top_values: list[dict[str, Any]]
+    top_values_scope: Literal["full", "sample"] | None = None
 
 
 class AnalysisResults(BaseModel):

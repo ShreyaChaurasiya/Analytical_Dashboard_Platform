@@ -101,6 +101,25 @@ function ChartPreview({ chart, svgRef }) {
             <text x="405" y="328" textAnchor="middle" className="guided-axis-title">{chart.x_label || "Value range"}</text><text x="15" y="145" textAnchor="middle" transform="rotate(-90 15 145)" className="guided-axis-title">{chart.y_label || "Records"}</text>
         </svg>;
     }
+    if (chart.chart_type === "histogram") {
+        const plotLeft = 70, plotTop = 28, plotWidth = 660, plotHeight = 250;
+        const binWidth = plotWidth / Math.max(1, points.length);
+        return <svg ref={svgRef} className="guided-plot guided-histogram" viewBox="0 0 760 350" role="img" aria-label={`${chart.title || "Distribution"} histogram. Vertical axis is record count; horizontal axis is ${chart.x_label || chart.measure_column}.`}>
+            {[0, 1, 2, 3, 4].map((tick) => {
+                const count = maximum * tick / 4;
+                const y = plotTop + plotHeight - plotHeight * tick / 4;
+                return <g key={tick}><line x1={plotLeft} x2={plotLeft + plotWidth} y1={y} y2={y} className="guided-gridline" /><text x={plotLeft - 10} y={y + 4} textAnchor="end" className="guided-axis-label">{fmt(count)}</text></g>;
+            })}
+            {points.map((point, index) => {
+                const barHeight = Number(point.value) / maximum * plotHeight;
+                const labelStep = Math.max(1, Math.ceil(points.length / 8));
+                const x = plotLeft + index * binWidth;
+                return <g key={`${point.label}-${index}`}><rect x={x + 2} y={plotTop + plotHeight - barHeight} width={Math.max(1, binWidth - 4)} height={barHeight} rx="3" fill={COLORS[0]}><title>{`${point.label}: ${fmt(point.value)} records`}</title></rect>{index % labelStep === 0 && <text x={x + binWidth / 2} y="298" textAnchor="middle" className="guided-axis-label">{point.label}</text>}</g>;
+            })}
+            <text x={plotLeft + plotWidth / 2} y="336" textAnchor="middle" className="guided-axis-title">{chart.x_label || `${chart.measure_column} range`}</text>
+            <text x="17" y="154" textAnchor="middle" transform="rotate(-90 17 154)" className="guided-axis-title">Number of records</text>
+        </svg>;
+    }
     if (chart.chart_type === "bar" && chart.series_column) {
         const categoryLabels = [...new Set(points.map((point) => point.label))].sort((left, right) => {
             const leftNumber = Number(left), rightNumber = Number(right);
@@ -194,9 +213,9 @@ function graphOptionsFor(column, classification, numericColumns) {
     if (baseType === "numeric") {
         const options = [{ id: "histogram", label: "Histogram" }, { id: "line", label: "Distribution line" }];
         if (uniqueCount > 0 && uniqueCount <= 20) options.push({ id: "bar", label: "Value counts" });
-        if (uniqueCount > 0 && uniqueCount <= 8) options.push({ id: "pie", label: "Pie chart" });
+        if (uniqueCount > 0 && uniqueCount <= 12) options.push({ id: "pie", label: "Pie chart" });
         if (numericColumns.length >= 2) options.push({ id: "scatter2d", label: "Compare with another metric" });
-        const recommended = uniqueCount > 0 && uniqueCount <= 12 ? "bar" : "histogram";
+        const recommended = uniqueCount > 0 && uniqueCount <= 6 ? "bar" : "histogram";
         return { recommended, options };
     }
     if (baseType === "datetime") return { recommended: "line", options: [{ id: "line", label: "Time trend" }, { id: "bar", label: "Counts by date" }] };
@@ -434,7 +453,7 @@ function GuidedDashboard({ initialDatasetId = "" }) {
                 : isDate && graphType === "line"
                     ? `Each point shows how many records have that ${selectedColumn} date. The line follows the dates in order.`
                     : useHistogram
-                        ? `Each bar or point groups records into a ${selectedColumn} value range. Higher values mean more records in that range.`
+                        ? `Each vertical bar groups records into a ${selectedColumn} value range. Its height is the number of records in that range.`
                         : `Each bar shows the number of records with that ${selectedColumn} value.`;
         setChart({
             chart_type: graphType,

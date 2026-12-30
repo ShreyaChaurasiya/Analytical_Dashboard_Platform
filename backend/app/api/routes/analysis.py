@@ -1,4 +1,5 @@
 import logging
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, status
@@ -26,11 +27,15 @@ from app.schemas.analysis import (
     ManualChartRequest,
 )
 from app.schemas.job import AnalysisJobRequest, JobResponse
-from app.services.analysis_input_service import load_analysis_input
+from app.services.analysis_input_service import (
+    API_REQUEST_FILE_SIZE_ERROR,
+    MAX_API_REQUEST_FILE_SIZE,
+    AnalysisInput,
+    load_and_prepare,
+)
 from app.services.analysis_service import (
     analyze_dataframe,
     build_manual_chart,
-    clean_dataframe,
     filter_dataframe,
 )
 from app.services.interactive_chart_service import build_interactive_chart_from_source
@@ -41,17 +46,25 @@ from app.services.guided_dashboard_service import (
 )
 from app.services.job_service import create_job
 from app.services.storage_service import get_dataset_file_path
-from app.services.validation_service import load_dataset_dataframe
 from app.workers.tasks import process_analysis_job
 
 router = APIRouter(tags=["analysis"])
 logger = logging.getLogger(__name__)
 
 
-def _load_dataframe(dataset: Dataset, file_path: str):
+def _ensure_api_request_file_size(path: Path) -> None:
+    if path.stat().st_size > MAX_API_REQUEST_FILE_SIZE:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=API_REQUEST_FILE_SIZE_ERROR,
+        )
+
+
+def _load_analysis_input(dataset: Dataset, file_path: str) -> AnalysisInput:
     try:
         path = get_dataset_file_path(file_path)
-        return load_dataset_dataframe(path.read_bytes(), dataset.file_type or "")
+        _ensure_api_request_file_size(path)
+        return load_and_prepare(path.read_bytes(), dataset.file_type or "")
     except (OSError, ValueError) as error:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -105,20 +118,21 @@ def _load_guided_dashboard_context(
         path = get_dataset_file_path(file_path)
         if not path.is_file():
             raise OSError("The stored dataset file is missing.")
+        _ensure_api_request_file_size(path)
     except (OSError, ValueError) as error:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="The stored dataset file is unavailable.",
         ) from error
     try:
-        loaded = load_analysis_input(path, dataset.file_type or "")
+        loaded = load_and_prepare(path, dataset.file_type or "")
     except (OSError, UnicodeError, ValueError) as error:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=str(error) or "The stored dataset could not be read.",
         ) from error
 
-    data = clean_dataframe(loaded.dataframe)
+    data = loaded.dataframe
     analysis_scope = {
         "method": "sample" if loaded.sampled else "full",
         "total_rows": loaded.row_count,
@@ -177,11 +191,9 @@ def start_analysis(
         ) from error
 
     try:
-        queued_task = process_analysis_job.apply_async(
+        process_analysis_job.apply_async(
             args=[job.id, request.target_column], task_id=job.celery_task_id
         )
-        job.celery_task_id = queued_task.id
-        db.commit()
     except Exception:
         db.rollback()
         logger.warning(
@@ -250,9 +262,15 @@ def get_latest_analysis(
     if not enriched_fields.issubset(analysis.results) or not measure_segments_have_types:
         version = latest_version(dataset)
         if version is not None and version.id == analysis.dataset_version_id:
-            dataframe = _load_dataframe(dataset, version.file_path)
+            loaded = _load_analysis_input(dataset, version.file_path)
             try:
-                analysis.results = analyze_dataframe(clean_dataframe(dataframe))
+                analysis.results = analyze_dataframe(
+                    loaded.dataframe,
+                    type_overrides={
+                        **loaded.type_overrides,
+                        **(dataset.column_type_overrides or {}),
+                    },
+                )
                 db.commit()
             except (TypeError, ValueError) as error:
                 db.rollback()
@@ -329,6 +347,7 @@ def create_chart_view(
     if version is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Upload a dataset before building a chart.")
     try:
+        _ensure_api_request_file_size(get_dataset_file_path(version.file_path))
         return build_interactive_chart_from_source(
             version.file_path,
             dataset.file_type or "",
@@ -391,10 +410,18 @@ def query_analysis(
     version = latest_version(dataset)
     if version is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Upload a dataset version before querying analysis.")
-    dataframe = _load_dataframe(dataset, version.file_path)
+    loaded = _load_analysis_input(dataset, version.file_path)
     try:
-        filtered = filter_dataframe(clean_dataframe(dataframe), request.filters)
-        return AnalysisResults.model_validate(analyze_dataframe(filtered))
+        filtered = filter_dataframe(loaded.dataframe, request.filters)
+        return AnalysisResults.model_validate(
+            analyze_dataframe(
+                filtered,
+                type_overrides={
+                    **loaded.type_overrides,
+                    **(dataset.column_type_overrides or {}),
+                },
+            )
+        )
     except (KeyError, TypeError, ValueError) as error:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)) from error
 
@@ -413,10 +440,10 @@ def create_manual_chart(
     version = latest_version(dataset)
     if version is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Upload a dataset version before creating a chart.")
-    dataframe = _load_dataframe(dataset, version.file_path)
+    loaded = _load_analysis_input(dataset, version.file_path)
     try:
         return build_manual_chart(
-            clean_dataframe(dataframe),
+            loaded.dataframe,
             request.dimension,
             request.measure,
             request.aggregation,

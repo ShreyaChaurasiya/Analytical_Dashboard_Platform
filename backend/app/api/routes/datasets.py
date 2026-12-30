@@ -14,6 +14,10 @@ from app.models.dataset_version import DatasetVersion
 from app.models.report import Report
 from app.models.user import User
 from app.schemas.dataset import DatasetDashboard, DatasetFilePreview, DatasetSummary
+from app.services.analysis_input_service import (
+    MAX_ANALYSIS_FILE_SIZE,
+    validate_analysis_file_size,
+)
 from app.services.dataset_service import (
     dataset_dashboard,
     dataset_summary,
@@ -37,7 +41,6 @@ from app.workers.tasks import process_analysis_job
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-MAX_UPLOAD_SIZE = 1 * 1024 * 1024 * 1024
 MAX_PREVIEW_SIZE = 10 * 1024 * 1024
 
 
@@ -56,11 +59,9 @@ def _start_backend_analysis(db: Session, dataset: Dataset, version: DatasetVersi
     )
     db.commit()
     try:
-        queued_task = process_analysis_job.apply_async(
+        process_analysis_job.apply_async(
             args=[job.id], task_id=job.celery_task_id
         )
-        job.celery_task_id = queued_task.id
-        db.commit()
     except Exception:
         db.rollback()
         logger.warning(
@@ -87,6 +88,25 @@ def _validate_upload_name(file: UploadFile) -> tuple[str, str]:
             detail="This file format is not supported.",
         )
     return original_filename, file_type
+
+
+def _validate_upload_size(file: UploadFile, file_type: str) -> None:
+    try:
+        file.file.seek(0, 2)
+        file_size = file.file.tell()
+        file.file.seek(0)
+    except (OSError, ValueError) as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The uploaded file size could not be determined.",
+        ) from error
+    try:
+        validate_analysis_file_size(file_type, file_size)
+    except ValueError as error:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=str(error),
+        ) from error
 
 
 async def _read_and_preview(
@@ -142,13 +162,14 @@ async def upload_dataset(
     current_user: User = Depends(get_current_user),
 ) -> DatasetDashboard:
     original_filename, file_type = _validate_upload_name(file)
+    _validate_upload_size(file, file_type)
     try:
         file.file.seek(0)
         stored_path, file_size = await asyncio.to_thread(
             save_dataset_file_stream,
             file.file,
             file_type,
-            MAX_UPLOAD_SIZE,
+            MAX_ANALYSIS_FILE_SIZE,
         )
     except DatasetUploadTooLargeError as error:
         raise HTTPException(
@@ -273,7 +294,10 @@ def delete_dataset(
         select(Report.file_path).where(Report.dataset_id == dataset.id)
     ).all()
     dashboard_exports = db.scalars(
-        select(DashboardExport).where(DashboardExport.user_id == current_user.id)
+        select(DashboardExport).where(
+            DashboardExport.user_id == current_user.id,
+            DashboardExport.dataset_id == dataset.id,
+        )
     ).all()
     dashboard_export_paths = [export.file_path for export in dashboard_exports]
     preferences = current_user.preferences or {}

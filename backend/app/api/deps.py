@@ -45,17 +45,21 @@ def _get_authenticated_user(
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise unauthorized
 
-    subject = decode_access_token(credentials.credentials)
-    if subject is None:
+    claims = decode_access_token(credentials.credentials)
+    if claims is None:
         raise unauthorized
 
     try:
-        user_id = int(subject)
+        user_id = int(claims.subject)
     except ValueError:
         raise unauthorized from None
 
     user = db.get(User, user_id)
-    if user is None or user.status != RegistrationStatus.APPROVED.value:
+    if (
+        user is None
+        or user.status != RegistrationStatus.APPROVED.value
+        or user.token_version != claims.token_version
+    ):
         raise unauthorized
 
     return user

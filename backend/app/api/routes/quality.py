@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
@@ -39,6 +39,14 @@ def list_issues(
         db.scalars(
             select(QualityIssue)
             .where(QualityIssue.analysis_id == latest_analysis_id)
-            .order_by(QualityIssue.severity.desc(), QualityIssue.id)
+            .order_by(
+                case(
+                    (QualityIssue.severity == "high", 0),
+                    (QualityIssue.severity == "medium", 1),
+                    (QualityIssue.severity == "low", 2),
+                    else_=3,
+                ),
+                QualityIssue.id,
+            )
         ).all()
     )

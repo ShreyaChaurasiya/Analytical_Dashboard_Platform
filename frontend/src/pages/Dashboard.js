@@ -151,6 +151,9 @@ const MIN_SEGMENT_SAMPLE_SIZE = 30;
 function DistributionChart({ column, chartType }) {
     const values = column?.top_values || [];
     const maximum = Math.max(1, ...values.map((item) => item.count));
+    const countScopeLabel = column?.top_values_scope === "sample"
+        ? "Category counts and shares are based on the analysis sample."
+        : null;
 
     if (chartType === "pie" || chartType === "donut") {
         const total = values.reduce((sum, item) => sum + item.count, 0);
@@ -210,24 +213,28 @@ function DistributionChart({ column, chartType }) {
                         </li>
                     ))}
                 </ul>
+                {countScopeLabel && <p className="dataset-chart-caption">{countScopeLabel}</p>}
             </div>
         ) : <p className="dataset-chart-empty">No category counts are available to compare.</p>;
     }
 
     return values.length ? (
-        <div className={`dataset-chart-bars${chartType === "column" ? " dataset-chart-bars-vertical" : ""}`} role="img" aria-label={`${chartType === "column" ? "Column chart" : "Bar chart"} showing the most common values in ${column.name}`}>
-            {values.map((item) => (
-                <div className="dataset-chart-row" key={item.value}>
-                    <span className="dataset-chart-label" title={item.value}>{item.value || "(blank)"}</span>
-                    <span className="dataset-chart-track">
-                        <span className="dataset-chart-bar" style={chartType === "column"
-                            ? { height: `${(item.count / maximum) * 100}%` }
-                            : { width: `${(item.count / maximum) * 100}%` }} />
-                    </span>
-                    <strong>{formatValue(item.count)}</strong>
-                </div>
-            ))}
-        </div>
+        <>
+            <div className={`dataset-chart-bars${chartType === "column" ? " dataset-chart-bars-vertical" : ""}`} role="img" aria-label={`${chartType === "column" ? "Column chart" : "Bar chart"} showing the most common values in ${column.name}`}>
+                {values.map((item) => (
+                    <div className="dataset-chart-row" key={item.value}>
+                        <span className="dataset-chart-label" title={item.value}>{item.value || "(blank)"}</span>
+                        <span className="dataset-chart-track">
+                            <span className="dataset-chart-bar" style={chartType === "column"
+                                ? { height: `${(item.count / maximum) * 100}%` }
+                                : { width: `${(item.count / maximum) * 100}%` }} />
+                        </span>
+                        <strong>{formatValue(item.count)}</strong>
+                    </div>
+                ))}
+            </div>
+            {countScopeLabel && <p className="dataset-chart-caption">{countScopeLabel}</p>}
+        </>
     ) : <p className="dataset-chart-empty">No category values are available for this column.</p>;
 }
 
@@ -250,7 +257,7 @@ function HistogramChart({ column }) {
                         </div>
                     ))}
                 </div>
-                <p className="dataset-chart-caption">This saved analysis has no numeric bins. These bars show common exact values; regenerate the dashboard for a range histogram.</p>
+                <p className="dataset-chart-caption">This saved analysis has no numeric bins. These bars show common exact values{column?.top_values_scope === "sample" ? " from the analysis sample" : ""}; regenerate the dashboard for a range histogram.</p>
             </div>
         ) : <p className="dataset-chart-empty">No numeric distribution is available for this column. Regenerate the dashboard to rebuild its chart data.</p>;
     }
@@ -268,42 +275,63 @@ function HistogramChart({ column }) {
                 ))}
             </div>
             <div className="dataset-histogram-axis"><span>{formatValue(bins[0].start)}</span><span>{formatValue(bins[bins.length - 1].end)}</span></div>
-            <p className="dataset-chart-caption">Each bar counts records in a numeric range. Taller bars show ranges that occur more often.</p>
+            <p className="dataset-chart-caption">Each bar counts records in a numeric range. Taller bars show ranges that occur more often.{column?.histogram_scope === "sample" ? " Counts are based on the analysis sample." : ""}</p>
         </div>
     );
 }
 
 function NumericProfileChart({ column }) {
     const statistics = column?.statistics || {};
+    const statisticsScope = column?.statistics_scope || {};
     const items = [
+        ["Count", statistics.count],
+        ["Sum", statistics.sum],
+        ["Mean", statistics.mean],
         ["Minimum", statistics.minimum],
         ["Maximum", statistics.maximum],
-        ["Mean", statistics.mean],
         ["Median", statistics.median],
     ];
+    const sampleFields = Object.keys(statisticsScope).filter(
+        (name) => statisticsScope[name] === "sample",
+    );
+    const fullFields = Object.keys(statisticsScope).filter(
+        (name) => statisticsScope[name] === "full",
+    );
+    const scopeNotes = [
+        fullFields.length
+            ? `${fullFields.map(formatColumnName).join(", ")} use all rows`
+            : null,
+        sampleFields.length
+            ? `${sampleFields.map(formatColumnName).join(", ")} use the analysis sample`
+            : null,
+    ].filter(Boolean);
 
     return (
-        <div className="numeric-profile-chart" role="img" aria-label={`Numeric summary for ${column.name}`}>
-            {items.map(([label, value]) => (
-                <div className="numeric-profile-stat" key={label}>
-                    <span>{label}</span>
-                    <strong>{value === undefined || value === null ? "—" : formatValue(value)}</strong>
-                </div>
-            ))}
-        </div>
+        <>
+            <div className="numeric-profile-chart" role="img" aria-label={`Numeric summary for ${column.name}`}>
+                {items.map(([label, value]) => (
+                    <div className="numeric-profile-stat" key={label}>
+                        <span>{label}</span>
+                        <strong>{value === undefined || value === null ? "—" : formatValue(value)}</strong>
+                    </div>
+                ))}
+            </div>
+            {scopeNotes.length > 0 && <p className="dataset-chart-caption">{scopeNotes.join("; ")}.</p>}
+        </>
     );
 }
 
 function DataQualitySummary({ results, issues, datasetId }) {
     const missingCells = Number(results.missing_cells || 0);
     const duplicateRows = Number(results.duplicate_rows || 0);
+    const sampled = Boolean(results.analysis_scope?.sampled);
     const hasFindings = missingCells > 0 || duplicateRows > 0 || issues.length > 0;
 
     return (
         <div className="dataset-quality-summary">
             <div className="dataset-quality-stats">
                 <div><span>Missing cells</span><strong>{formatValue(missingCells)}</strong></div>
-                <div><span>Duplicate rows</span><strong>{formatValue(duplicateRows)}</strong></div>
+                <div><span>Duplicate rows{sampled ? " (sample)" : ""}</span><strong>{formatValue(duplicateRows)}</strong></div>
                 <div><span>Quality findings</span><strong>{formatValue(issues.length)}</strong></div>
             </div>
             {issues.length > 0 ? (
@@ -353,7 +381,7 @@ function PreparationSummary({ results }) {
                 }).join(" ")}</span></li>}
                 {identifiers.length > 0 && <li><span>Identifiers preserved</span><span>{identifiers.map(formatColumnName).join(", ")} were not converted to numbers.</span></li>}
                 <li><span>Analysis coverage</span><span>{sampled
-                    ? `Exact row and missing-value counts cover ${formatValue(results.analysis_scope.total_rows)} rows; detailed statistics use a sample of ${formatValue(results.analysis_scope.rows_analyzed)} rows.`
+                    ? `Exact row, missing-value, and numeric count, sum, and mean figures cover ${formatValue(results.analysis_scope.total_rows)} rows. Medians, extrema, histograms, top-value and target-class counts, trends, correlations, duplicates, outlier checks, and chart breakdowns use a sample of ${formatValue(results.analysis_scope.rows_analyzed)} rows.`
                     : `Detailed statistics were calculated from all ${formatValue(results.row_count)} rows.`}</span></li>
             </ul>
         </article>
@@ -841,7 +869,8 @@ function FolderDashboard({ datasetIds, location }) {
                                         <ul>
                                             {categorical?.top_values?.[0] && <li><strong>{categorical.top_values[0].value}</strong> is the most frequent value in <strong>{categorical.name}</strong> ({formatValue(categorical.top_values[0].count)} records).</li>}
                                             {numeric?.statistics && <li><strong>{numeric.name}</strong> ranges from {formatValue(numeric.statistics.minimum)} to {formatValue(numeric.statistics.maximum)} with an average of {formatValue(numeric.statistics.mean)}.</li>}
-                                            <li>{formatValue(results.missing_cells)} missing cells and {formatValue(results.duplicate_rows)} duplicate rows were found across {formatValue(results.row_count)} records.</li>
+                                            <li>{formatValue(results.missing_cells)} missing cells and {formatValue(results.duplicate_rows)} duplicate rows{results.analysis_scope?.sampled ? " in the analysis sample" : ""} were found across {formatValue(results.row_count)} records.</li>
+                                            {results.analysis_scope?.sampled && <li>Most-common value counts, observed ranges, and duplicate checks use a sample of {formatValue(results.analysis_scope.rows_analyzed)} rows; row and missing-value counts cover the full dataset.</li>}
                                         </ul>
                                     </article>
                                 </div>}
@@ -1270,7 +1299,11 @@ function SingleDatasetDashboard() {
             value: detectedMeasure?.statistics?.sum !== undefined
                 ? formatValue(detectedMeasure.statistics.sum)
                 : formatValue(analysis.results.row_count),
-            note: detectedMeasure ? `Automatic measure from ${dataset?.name || "this dataset"}` : (dataset?.name || "Selected dataset"),
+            note: detectedMeasure
+                ? (analysis.results.analysis_scope?.sampled
+                    ? "Exact sum across the full dataset"
+                    : `Automatic measure from ${dataset?.name || "this dataset"}`)
+                : (dataset?.name || "Selected dataset"),
             tone: "green",
         },
         {

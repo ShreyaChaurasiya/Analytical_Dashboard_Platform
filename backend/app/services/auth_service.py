@@ -22,6 +22,7 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
+from app.services.auth_rate_limit_service import enforce_auth_rate_limit
 from app.services.email_service import EmailDeliveryError, send_email
 
 
@@ -147,7 +148,17 @@ def start_login_challenge(db: Session, user: User) -> tuple[str, str]:
     return challenge.id, _mask_email(user.email)
 
 
-def verify_login_code(db: Session, challenge_id: str, code: str) -> User:
+def verify_login_code(
+    db: Session, challenge_id: str, code: str, client_ip: str
+) -> User:
+    challenge_user_id = db.scalar(
+        select(LoginChallenge.user_id).where(LoginChallenge.id == challenge_id)
+    )
+    enforce_auth_rate_limit(
+        "login_code",
+        f"user:{challenge_user_id}" if challenge_user_id else f"challenge:{challenge_id}",
+        client_ip,
+    )
     challenge = db.scalar(
         select(LoginChallenge)
         .where(LoginChallenge.id == challenge_id)
@@ -223,6 +234,7 @@ def authenticate_user(
     db: Session,
     username_or_email: str,
     password: str,
+    client_ip: str,
 ) -> User:
     identifier = username_or_email.strip().lower()
 
@@ -233,6 +245,11 @@ def authenticate_user(
                 User.email == identifier,
             )
         )
+    )
+    enforce_auth_rate_limit(
+        "login",
+        f"user:{user.id}" if user is not None else f"identifier:{identifier}",
+        client_ip,
     )
 
     if user is None or not user.password_hash:
@@ -275,14 +292,18 @@ def change_password(
         raise ValueError("The new password must be different from the current password.")
 
     user.password_hash = hash_password(new_password)
+    user.token_version += 1
     user.must_reset_password = False
     user.temporary_password_expires_at = None
     db.commit()
 
 
-def start_password_reset(db: Session, email: str) -> str:
+def start_password_reset(db: Session, email: str, client_ip: str) -> str:
     challenge_id = secrets.token_urlsafe(32)
     normalized_email = email.strip().lower()
+    enforce_auth_rate_limit(
+        "password_reset", f"email:{normalized_email}", client_ip
+    )
     user = db.scalar(
         select(User).where(
             User.email == normalized_email,
@@ -326,7 +347,18 @@ def complete_password_reset(
     challenge_id: str,
     code: str,
     new_password: str,
+    client_ip: str,
 ) -> None:
+    challenge_user_id = db.scalar(
+        select(PasswordResetChallenge.user_id).where(
+            PasswordResetChallenge.id == challenge_id
+        )
+    )
+    enforce_auth_rate_limit(
+        "password_reset_code",
+        f"user:{challenge_user_id}" if challenge_user_id else f"challenge:{challenge_id}",
+        client_ip,
+    )
     challenge = db.scalar(
         select(PasswordResetChallenge)
         .where(PasswordResetChallenge.id == challenge_id)
@@ -359,6 +391,7 @@ def complete_password_reset(
 
     challenge.consumed_at = now
     user.password_hash = hash_password(new_password)
+    user.token_version += 1
     user.must_reset_password = False
     user.temporary_password_expires_at = None
 

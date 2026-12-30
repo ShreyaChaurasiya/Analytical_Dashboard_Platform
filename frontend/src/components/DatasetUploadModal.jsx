@@ -3,6 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { apiRequest } from "../api/client";
 
 const MAX_FILE_SIZE = 1 * 1024 * 1024 * 1024;
+const MAX_NON_STREAMING_FILE_SIZE = 8 * 1024 * 1024;
+const STREAMING_EXTENSIONS = ["csv", "tsv", "txt", "parquet", "orc"];
 const SUPPORTED_EXTENSIONS = [
     "csv", "tsv", "txt", "xlsx", "xls", "ods", "json", "jsonl", "xml",
     "parquet", "feather", "orc", "avro", "sas7bdat", "xpt", "sav", "dta",
@@ -43,10 +45,14 @@ function DatasetUploadModal({ open, onClose }) {
         const existingKeys = new Set(files.map(getFileKey));
 
         Array.from(selectedFiles).forEach((selectedFile) => {
-            const reason = !SUPPORTED_EXTENSIONS.includes(getExtension(selectedFile))
+            const extension = getExtension(selectedFile);
+            const reason = !SUPPORTED_EXTENSIONS.includes(extension)
                 ? "unsupported format"
                 : selectedFile.size > MAX_FILE_SIZE
                     ? "over 1 GB"
+                    : !STREAMING_EXTENSIONS.includes(extension)
+                        && selectedFile.size > MAX_NON_STREAMING_FILE_SIZE
+                        ? "over 8 MB (use CSV, TSV, TXT, Parquet, or ORC for larger files)"
                     : selectedFile.size === 0
                         ? "empty"
                         : "";
@@ -117,7 +123,7 @@ function DatasetUploadModal({ open, onClose }) {
                     <button className="dataset-upload-modal-close" type="button" onClick={onClose} disabled={isSaving} aria-label="Close upload dialog">×</button>
                 </div>
                 <form className="upload-panel" onSubmit={saveDataset}>
-                    <label className="upload-file-field" htmlFor="dashboard-dataset-files"><strong>Select multiple data files</strong><span>Choose one or more files. CSV, Excel, JSON, Parquet, SAS and more · up to 1 GB per file</span><input id="dashboard-dataset-files" type="file" accept={ACCEPTED_FILES} multiple disabled={isSaving} onChange={(event) => { addFiles(event.target.files); event.target.value = ""; }} /></label>
+                    <label className="upload-file-field" htmlFor="dashboard-dataset-files"><strong>Select multiple data files</strong><span>CSV, TSV, TXT, Parquet and ORC support up to 1 GB; other supported formats are limited to 8 MB per file.</span><input id="dashboard-dataset-files" type="file" accept={ACCEPTED_FILES} multiple disabled={isSaving} onChange={(event) => { addFiles(event.target.files); event.target.value = ""; }} /></label>
                     {files.length > 0 && <div className="upload-selected-file"><p>{files.length} data file{files.length === 1 ? "" : "s"} selected</p><ul>{files.slice(0, 5).map((item) => <li key={getFileKey(item)}>{getFileKey(item)} · {(item.size / (1024 * 1024)).toFixed(1)} MB</li>)}</ul>{files.length > 5 && <p>and {files.length - 5} more files</p>}<button className="panel-link" type="button" onClick={clearSelection} disabled={isSaving}>Clear selection</button></div>}
                     {selectionNotice && <p className="upload-message" role="status">{selectionNotice}</p>}
                     {error && <p className="upload-message upload-error" role="alert">{error}</p>}

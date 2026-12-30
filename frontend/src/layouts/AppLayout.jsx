@@ -11,14 +11,12 @@ function AppLayout() {
     const { pathname } = useLocation();
     const isDashboard = pathname === "/dashboard" || pathname === "/dashboard/results";
     const isSettings = pathname === "/settings" || pathname === "/dashboard/settings";
-    const hasWorkspaceSidebar = isDashboard;
 
     return (
         <div className={`layout${isDashboard ? " dashboard-layout" : ""}${isSettings ? " settings-layout-page" : ""}`}>
             <ScrollToTop />
             {!isDashboard && !isSettings && <Header variant="app" />}
-            <div className={`site-content-shell${hasWorkspaceSidebar ? " has-workspace-sidebar" : ""}`}>
-                {isDashboard && <PrimarySidebar includeDashboardActions onUpload={() => setIsUploadOpen(true)} />}
+            <div className="site-content-shell">
                 {isSettings && pathname === "/settings" && (
                     <PrimarySidebar
                         includeMainNavigation={false}

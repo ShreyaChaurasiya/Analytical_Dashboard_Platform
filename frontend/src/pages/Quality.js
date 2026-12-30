@@ -3,6 +3,52 @@ import { Link, useSearchParams } from "react-router-dom";
 import { analyzeDatasetInBackground } from "../api/analysis";
 import { apiRequest } from "../api/client";
 
+function getQualityScore(results, issues) {
+    const rowCount = Number(results.row_count || 0);
+    const columnCount = Number(results.column_count || 0);
+    const totalCells = rowCount * columnCount;
+    if (!rowCount || !columnCount || !totalCells) return null;
+
+    const analysisScope = results.analysis_scope || {};
+    const sampledRows = analysisScope.sampled
+        ? Math.max(1, Number(analysisScope.rows_analyzed || rowCount))
+        : rowCount;
+    const missingCells = Number(results.missing_cells || 0);
+    const duplicateRows = Number(results.duplicate_rows || 0);
+    const invalidIssues = issues.filter((issue) => (
+        ["inconsistent_numeric_values", "non_finite_numeric_values"].includes(issue.issue_type)
+    ));
+    let exactInvalidValues = 0;
+    let sampledInvalidValues = 0;
+    for (const issue of invalidIssues) {
+        const details = issue.details || {};
+        const exact = String(details.scope || "").toLowerCase().includes("exact")
+            || !details.analysis_scope?.sampled;
+        if (exact) exactInvalidValues += Number(issue.affected_rows || 0);
+        else sampledInvalidValues += Number(issue.affected_rows || 0);
+    }
+
+    const missingPenalty = Math.min(100, missingCells / totalCells * 100);
+    const duplicatePenalty = Math.min(100, duplicateRows / sampledRows * 100);
+    const sampledCells = sampledRows * columnCount;
+    const invalidPenalty = Math.min(
+        100,
+        exactInvalidValues / totalCells * 100
+            + sampledInvalidValues / sampledCells * 100,
+    );
+    const score = Math.max(0, Math.round(100 - missingPenalty - duplicatePenalty - invalidPenalty));
+    const formatPenalty = (value) => `${value.toFixed(1)} points`;
+
+    return {
+        score,
+        breakdown: [
+            `Missing: ${missingCells.toLocaleString()} (${formatPenalty(missingPenalty)})`,
+            `Duplicates: ${duplicateRows.toLocaleString()} (${formatPenalty(duplicatePenalty)}${analysisScope.sampled ? ", sample" : ""})`,
+            `Invalid values: ${(exactInvalidValues + sampledInvalidValues).toLocaleString()} (${formatPenalty(invalidPenalty)}${sampledInvalidValues ? ", sample/mixed" : ""})`,
+        ].join(" · "),
+    };
+}
+
 function Quality() {
     const [searchParams, setSearchParams] = useSearchParams();
     const [datasets, setDatasets] = useState([]);
@@ -13,6 +59,7 @@ function Quality() {
     const [isLoading, setIsLoading] = useState(true);
     const [isLoadingFindings, setIsLoadingFindings] = useState(false);
     const [isAnalyzing, setIsAnalyzing] = useState(false);
+    const [convertingColumn, setConvertingColumn] = useState("");
     const [error, setError] = useState("");
     const [message, setMessage] = useState("");
     const [severityFilter, setSeverityFilter] = useState("all");
@@ -122,6 +169,37 @@ function Quality() {
         }
     };
 
+    const confirmNumericConversion = async (columnName) => {
+        if (!datasetId || !columnName) return;
+        setConvertingColumn(columnName);
+        setIsAnalyzing(true);
+        setError("");
+        setMessage("");
+        try {
+            const token = window.localStorage.getItem("adp-access-token");
+            await apiRequest(
+                `/api/analysis/datasets/${encodeURIComponent(datasetId)}/types`,
+                {
+                    method: "PUT",
+                    token,
+                    body: JSON.stringify({ overrides: { [columnName]: "numeric" } }),
+                },
+            );
+            const result = await analyzeDatasetInBackground(datasetId, token);
+            setAnalysis(result.analysis);
+            setIssues(result.issues);
+            setNeedsAnalysis(false);
+            setMessage(
+                `${columnName} is now analyzed as numeric. Unreadable values remain reported and are excluded from numeric calculations.`,
+            );
+        } catch (conversionError) {
+            setError(conversionError.message || "The column could not be converted to numeric.");
+        } finally {
+            setConvertingColumn("");
+            setIsAnalyzing(false);
+        }
+    };
+
     const severityCounts = useMemo(() => issues.reduce((counts, issue) => {
         const severity = String(issue.severity || "").toLowerCase();
         if (Object.prototype.hasOwnProperty.call(counts, severity)) {
@@ -147,6 +225,7 @@ function Quality() {
             ));
     }, [issues, searchTerm, severityFilter]);
     const qualityResults = analysis?.results || {};
+    const qualityScore = getQualityScore(qualityResults, issues);
     const formatDetailValue = (value) => (
         value !== null && typeof value === "object"
             ? JSON.stringify(value)
@@ -216,9 +295,9 @@ function Quality() {
                 <>
                     <section className="quality-metric-grid" aria-label="Quality check summary">
                         <article className="quality-metric-card">
-                            <span>Total findings</span>
-                            <strong>{issues.length.toLocaleString()}</strong>
-                            <small>Across the selected dataset</small>
+                            <span>Data quality score</span>
+                            <strong>{qualityScore ? `${qualityScore.score}%` : "—"}</strong>
+                            <small>{qualityScore?.breakdown || "A completed analysis is needed."}</small>
                         </article>
                         <article className="quality-metric-card quality-metric-high">
                             <span>High severity</span>
@@ -291,6 +370,10 @@ function Quality() {
                                 <div className="quality-issue-list">
                                     {filteredIssues.map((issue) => {
                                         const severity = String(issue.severity || "low").toLowerCase();
+                                        const confirmedNumeric = analysis?.results?.columns?.some(
+                                            (column) => column.name === issue.column_name
+                                                && column.inferred_type === "numeric",
+                                        );
                                         const details = issue.details && typeof issue.details === "object"
                                             ? Object.entries(issue.details)
                                             : [];
@@ -307,6 +390,27 @@ function Quality() {
                                                         <strong>{Number(issue.affected_rows || 0).toLocaleString()}</strong>
                                                         {" "}affected row{issue.affected_rows === 1 ? "" : "s"}
                                                     </p>
+                                                    {issue.issue_type === "inconsistent_numeric_values"
+                                                        && issue.details?.unreadable_examples?.length > 0 && (
+                                                            <p className="quality-finding-impact">
+                                                                Unreadable examples: {issue.details.unreadable_examples.map((value) => `"${value}"`).join(", ")}
+                                                            </p>
+                                                        )}
+                                                    {issue.issue_type === "inconsistent_numeric_values"
+                                                        && issue.column_name
+                                                        && Number(issue.details?.unparsed_values || 0) > 0
+                                                        && !confirmedNumeric && (
+                                                            <button
+                                                                className="workspace-primary-button"
+                                                                type="button"
+                                                                onClick={() => confirmNumericConversion(issue.column_name)}
+                                                                disabled={Boolean(convertingColumn) || isAnalyzing}
+                                                            >
+                                                                {convertingColumn === issue.column_name
+                                                                    ? "Analyzing as numeric…"
+                                                                    : `Confirm numeric conversion for ${issue.column_name}`}
+                                                            </button>
+                                                        )}
                                                 </div>
                                                 {details.length > 0 && (
                                                     <details className="quality-finding-details">

@@ -2,7 +2,7 @@
 
 import pandas as pd
 
-from app.services.analysis_service import _missing_mask, _numeric_values
+from app.services.analysis_service import _is_identifier, _missing_mask, _numeric_values
 from app.services.processing_service import _looks_like_identifier, parse_numeric_value
 
 
@@ -63,13 +63,17 @@ def find_quality_issues(data: pd.DataFrame) -> list[dict]:
                 )
         populated = series.loc[~missing]
         if (
-            len(populated) >= 3
+            len(populated) >= 2
             and not pd.api.types.is_numeric_dtype(series)
             and not _looks_like_identifier(str(column), populated)
         ):
             parsed = populated.map(parse_numeric_value)
             parsed_count = int(parsed.notna().sum())
-            if parsed_count >= 3 and parsed_count < len(populated):
+            if 0 < parsed_count < len(populated):
+                unreadable_examples = [
+                    str(value)[:120]
+                    for value in populated.loc[parsed.isna()].drop_duplicates().head(5)
+                ]
                 issues.append(
                     {
                         "issue_type": "inconsistent_numeric_values",
@@ -78,17 +82,24 @@ def find_quality_issues(data: pd.DataFrame) -> list[dict]:
                         "affected_rows": len(populated) - parsed_count,
                         "description": (
                             f"{len(populated) - parsed_count} populated values could not be read "
-                            "as numbers; the column was kept unchanged for review."
+                            "as numbers; the original column was kept unchanged for review."
                         ),
                         "details": {
                             "numeric_values": parsed_count,
                             "unparsed_values": len(populated) - parsed_count,
                             "populated_values": len(populated),
+                            "unreadable_examples": unreadable_examples,
+                            "suggested_action": "Confirm numeric conversion to analyze parseable values; unreadable values are excluded.",
                         },
                     }
                 )
         values = _numeric_values(series)
-        if values.empty or values.isna().any() or len(values) < 4:
+        if (
+            values.empty
+            or values.isna().any()
+            or len(values) < 4
+            or _is_identifier(str(column), series)
+        ):
             continue
 
         first_quartile = float(values.quantile(0.25))

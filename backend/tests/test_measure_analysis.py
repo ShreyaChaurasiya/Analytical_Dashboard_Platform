@@ -197,6 +197,40 @@ class MeasureAnalysisTests(unittest.TestCase):
         self.assertEqual(attack_results["target"]["positive_label"], "DDoS")
         self.assertIn("Protocol", {chart["dimension"] for chart in attack_results["segment_charts"]})
 
+    def test_positive_label_matches_whole_values_and_target_name_words(self):
+        results = analyze_dataframe(
+            pd.DataFrame(
+                {
+                    "Attack Type": ["Non-Attack", "Attack"] * 20,
+                    "Protocol": [6, 17] * 20,
+                }
+            )
+        )
+
+        self.assertEqual(results["target"]["column"], "Attack Type")
+        self.assertEqual(results["target"]["positive_label"], "Attack")
+
+        non_target = analyze_dataframe(
+            pd.DataFrame({"AttackerStatus": ["BENIGN", "DDoS"] * 20})
+        )
+        self.assertIsNone(non_target["target"])
+
+    def test_semantic_column_names_match_whole_words_only(self):
+        results = analyze_dataframe(
+            pd.DataFrame(
+                {
+                    "paid": ["yes", "no"] * 20,
+                    "capacity": list(range(40)),
+                    "accountId": list(range(40)),
+                }
+            )
+        )
+        columns = {column["name"]: column for column in results["columns"]}
+
+        self.assertEqual(columns["paid"]["classification"], "boolean")
+        self.assertEqual(columns["capacity"]["classification"], "numeric")
+        self.assertEqual(columns["accountId"]["classification"], "identifier")
+
     def test_uses_explicit_classification_target_when_selected(self):
         data = pd.DataFrame(
             {
@@ -210,8 +244,12 @@ class MeasureAnalysisTests(unittest.TestCase):
 
         self.assertEqual(results["target"]["column"], "Plan")
         self.assertEqual(results["target"]["class_counts"], {"Basic": 20, "Premium": 20})
+        self.assertIsNone(results["target"].get("positive_label"))
         self.assertEqual(results["classification_model"]["target_column"], "Plan")
-        self.assertIn("Region", {chart["dimension"] for chart in results["segment_charts"]})
+        self.assertIn(
+            "Region",
+            {chart["dimension"] for chart in results["class_feature_charts"]},
+        )
 
 
 if __name__ == "__main__":

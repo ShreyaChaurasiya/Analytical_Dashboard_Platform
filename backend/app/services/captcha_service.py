@@ -1,16 +1,34 @@
-"""Small, stateless CAPTCHA challenges for public authentication endpoints."""
+"""Short-lived, single-use CAPTCHA challenges backed by Redis."""
 
 import base64
 import hashlib
 import hmac
-import json
 import os
+import re
 import secrets
-import time
+from functools import lru_cache
+
+from redis import Redis
+from redis.exceptions import RedisError
+
+from app.core.config import settings
 
 
 _CAPTCHA_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 _CAPTCHA_TTL_SECONDS = 600
+_CAPTCHA_KEY_PREFIX = "adp:captcha:"
+_CAPTCHA_TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43}$")
+_CONSUME_SCRIPT = """
+local value = redis.call("GET", KEYS[1])
+if value then
+    redis.call("DEL", KEYS[1])
+end
+return value
+"""
+
+
+class CaptchaStoreUnavailable(RuntimeError):
+    """Raised when CAPTCHA state cannot be safely read from or written to Redis."""
 
 
 def _secret() -> bytes:
@@ -20,12 +38,15 @@ def _secret() -> bytes:
     return value.encode("utf-8")
 
 
-def _encode(value: bytes) -> str:
-    return base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
+@lru_cache(maxsize=1)
+def _redis_client() -> Redis:
+    return Redis.from_url(settings.redis_url, decode_responses=True)
 
 
-def _decode(value: str) -> bytes:
-    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+def _answer_digest(answer: str) -> str:
+    return hmac.new(
+        _secret(), answer.strip().upper().encode("utf-8"), hashlib.sha256
+    ).hexdigest()
 
 
 def _captcha_image(code: str) -> str:
@@ -53,28 +74,43 @@ def _captcha_image(code: str) -> str:
 
 def create_captcha() -> dict[str, str | int]:
     code = "".join(secrets.choice(_CAPTCHA_ALPHABET) for _ in range(6))
-    payload = {"code": code, "expires_at": int(time.time()) + _CAPTCHA_TTL_SECONDS}
-    encoded_payload = _encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
-    signature = _encode(hmac.new(_secret(), encoded_payload.encode("ascii"), hashlib.sha256).digest())
-    return {
-        "captcha_token": f"{encoded_payload}.{signature}",
-        "image": _captcha_image(code),
-        "expires_in": _CAPTCHA_TTL_SECONDS,
-    }
+    client = _redis_client()
+    for _ in range(3):
+        token = secrets.token_urlsafe(32)
+        try:
+            created = client.set(
+                f"{_CAPTCHA_KEY_PREFIX}{token}",
+                _answer_digest(code),
+                ex=_CAPTCHA_TTL_SECONDS,
+                nx=True,
+            )
+        except RedisError as error:
+            raise CaptchaStoreUnavailable(
+                "CAPTCHA verification is temporarily unavailable."
+            ) from error
+        if created:
+            return {
+                "captcha_token": token,
+                "image": _captcha_image(code),
+                "expires_in": _CAPTCHA_TTL_SECONDS,
+            }
+    raise CaptchaStoreUnavailable("Could not create a CAPTCHA challenge.")
 
 
 def verify_captcha(token: str, answer: str) -> None:
+    if not _CAPTCHA_TOKEN_PATTERN.fullmatch(token):
+        raise ValueError("The CAPTCHA code is invalid or has expired.")
+
     try:
-        encoded_payload, encoded_signature = token.split(".", 1)
-        expected_signature = hmac.new(
-            _secret(), encoded_payload.encode("ascii"), hashlib.sha256
-        ).digest()
-        if not hmac.compare_digest(_decode(encoded_signature), expected_signature):
-            raise ValueError
-        payload = json.loads(_decode(encoded_payload))
-        if int(payload["expires_at"]) < int(time.time()):
-            raise ValueError
-        if not hmac.compare_digest(str(payload["code"]), answer.strip().upper()):
-            raise ValueError
-    except (ValueError, KeyError, TypeError, json.JSONDecodeError, UnicodeDecodeError):
-        raise ValueError("The CAPTCHA code is invalid or has expired.") from None
+        stored_digest = _redis_client().eval(
+            _CONSUME_SCRIPT, 1, f"{_CAPTCHA_KEY_PREFIX}{token}"
+        )
+    except RedisError as error:
+        raise CaptchaStoreUnavailable(
+            "CAPTCHA verification is temporarily unavailable."
+        ) from error
+
+    if not stored_digest or not hmac.compare_digest(
+        stored_digest, _answer_digest(answer)
+    ):
+        raise ValueError("The CAPTCHA code is invalid or has expired.")

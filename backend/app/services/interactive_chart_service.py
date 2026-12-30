@@ -7,20 +7,16 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from app.services.analysis_input_service import (
-    MAX_ANALYSIS_FILE_SIZE,
-    MAX_DATASET_ROWS,
-    MAX_NON_STREAMING_ANALYSIS_SIZE,
-    _iter_batches,
-    _text_delimiter,
+from app.services.analysis_input_service import load_and_prepare
+from app.services.processing_service import (
+    DateFormatInference,
+    infer_datetime_format,
+    parse_datetime_series,
+    parse_numeric_value,
 )
-from app.services.processing_service import prepare_dataframe_with_report
-from app.services.processing_service import parse_numeric_value
 from app.services.storage_service import get_dataset_file_path
-from app.services.validation_service import load_dataset_dataframe
 
 
-_STREAMING_TYPES = {"csv", "tsv", "txt", "parquet", "orc"}
 _CHART_BATCH_ROWS = 25_000
 _MAX_CATEGORY_GROUPS = 25_000
 
@@ -30,7 +26,82 @@ def _numeric(series: pd.Series) -> pd.Series:
     return parsed.where(np.isfinite(parsed))
 
 
-def _filtered_frame(data: pd.DataFrame, request: dict, overrides: dict[str, str]) -> tuple[pd.DataFrame, list[str]]:
+def _date_columns_for_request(request: dict, overrides: dict[str, str]) -> set[str]:
+    date_columns = set()
+    for column, selection in (request.get("filters") or {}).items():
+        if isinstance(selection, dict) and (selection.get("start") or selection.get("end")):
+            date_columns.add(column)
+    if request.get("chart_type") == "line":
+        category = request.get("category_column") or request.get("date_column")
+        if category:
+            date_columns.add(category)
+    if request.get("exclude_missing"):
+        for column in (
+            request.get("category_column"),
+            request.get("series_column"),
+            request.get("date_column"),
+            request.get("measure_column"),
+            request.get("x_column"),
+            request.get("y_column"),
+            request.get("z_column"),
+        ):
+            if column and (
+                overrides.get(column) == "datetime"
+                or column == request.get("date_column")
+            ):
+                date_columns.add(column)
+    return date_columns
+
+
+def _infer_date_formats(
+    data: pd.DataFrame,
+    request: dict,
+    overrides: dict[str, str],
+) -> dict[str, DateFormatInference]:
+    return {
+        column: infer_datetime_format(data[column])
+        for column in _date_columns_for_request(request, overrides)
+        if column in data.columns
+    }
+
+
+def _infer_source_date_formats(
+    path: Path,
+    file_type: str,
+    request: dict,
+    overrides: dict[str, str],
+) -> dict[str, DateFormatInference]:
+    date_columns = _date_columns_for_request(request, overrides)
+    if not date_columns:
+        return {}
+    collected: dict[str, list[pd.Series]] = {column: [] for column in date_columns}
+    for batch in _source_batches(path, file_type):
+        for column in date_columns.intersection(batch.columns):
+            collected[column].append(batch[column])
+    return {
+        column: infer_datetime_format(pd.concat(series, ignore_index=True))
+        for column, series in collected.items()
+        if series
+    }
+
+
+def _date_values(
+    series: pd.Series,
+    column: str,
+    date_inferences: dict[str, DateFormatInference],
+) -> pd.Series:
+    inference = date_inferences.get(column)
+    if inference is None:
+        inference = infer_datetime_format(series)
+    return parse_datetime_series(series, inference.date_format)
+
+
+def _filtered_frame(
+    data: pd.DataFrame,
+    request: dict,
+    overrides: dict[str, str],
+    date_inferences: dict[str, DateFormatInference],
+) -> tuple[pd.DataFrame, list[str]]:
     filtered = data.copy()
     selected_columns = [
         request.get(key)
@@ -53,10 +124,10 @@ def _filtered_frame(data: pd.DataFrame, request: dict, overrides: dict[str, str]
                 numeric = _numeric(filtered[column])
                 filtered = filtered[numeric <= float(selection["max"])]
             if selection.get("start"):
-                dates = pd.to_datetime(filtered[column], errors="coerce", format="mixed", utc=True)
+                dates = _date_values(filtered[column], column, date_inferences)
                 filtered = filtered[dates >= pd.to_datetime(selection["start"], utc=True)]
             if selection.get("end"):
-                dates = pd.to_datetime(filtered[column], errors="coerce", format="mixed", utc=True)
+                dates = _date_values(filtered[column], column, date_inferences)
                 end = pd.to_datetime(selection["end"], utc=True)
                 if isinstance(selection["end"], str) and len(selection["end"].strip()) == 10:
                     filtered = filtered[dates < end + pd.Timedelta(days=1)]
@@ -71,7 +142,7 @@ def _filtered_frame(data: pd.DataFrame, request: dict, overrides: dict[str, str]
             if overrides.get(column) == "numeric" or column in {request.get("measure_column"), request.get("x_column"), request.get("y_column"), request.get("z_column")}:
                 filtered = filtered[_numeric(values).notna()]
             elif overrides.get(column) == "datetime" or column == request.get("date_column"):
-                filtered = filtered[pd.to_datetime(values, errors="coerce", format="mixed", utc=True).notna()]
+                filtered = filtered[_date_values(values, column, date_inferences).notna()]
             else:
                 filtered = filtered[values.notna() & values.astype("string").str.strip().ne("")]
     return filtered, selected_columns
@@ -123,7 +194,10 @@ def build_interactive_chart(
     overrides = type_overrides or {}
     chart_type = request["chart_type"]
     total_rows = len(data)
-    filtered, chart_columns = _filtered_frame(data, request, overrides)
+    date_inferences = _infer_date_formats(data, request, overrides)
+    filtered, chart_columns = _filtered_frame(
+        data, request, overrides, date_inferences
+    )
     filtered_rows = len(filtered)
     result = {
         "chart_type": chart_type,
@@ -134,7 +208,11 @@ def build_interactive_chart(
         "points": [],
         "columns": chart_columns,
         "aggregation": request.get("aggregation", "count"),
-        "warnings": [],
+        "warnings": [
+            f"Date column '{column}' has ambiguous or inconsistent formats and was not parsed."
+            for column, inference in date_inferences.items()
+            if inference.ambiguous
+        ],
     }
     if filtered.empty:
         return result
@@ -196,7 +274,7 @@ def build_interactive_chart(
         raise ValueError("Choose a numeric measure from this dataset.")
     working = filtered.copy()
     if chart_type == "line":
-        dates = pd.to_datetime(working[category], errors="coerce", format="mixed", utc=True)
+        dates = _date_values(working[category], category, date_inferences)
         working = working.assign(__chart_date=dates).dropna(subset=["__chart_date"])
         if working.empty:
             result["empty"] = True
@@ -238,48 +316,14 @@ def build_interactive_chart(
 
 
 def _source_batches(path: Path, file_type: str):
-    normalized_type = file_type.lower().lstrip(".")
-    size = path.stat().st_size
-    if size <= 0:
-        raise ValueError("The selected file is empty.")
-    if size > MAX_ANALYSIS_FILE_SIZE:
-        raise ValueError("Charting supports files up to 1 GiB.")
-    if normalized_type in _STREAMING_TYPES:
-        if normalized_type in {"csv", "tsv", "txt"}:
-            columns = len(pd.read_csv(path, sep=_text_delimiter(path, normalized_type), nrows=0, encoding="utf-8-sig").columns)
-        elif normalized_type == "parquet":
-            import pyarrow.parquet as parquet
-
-            columns = parquet.ParquetFile(path).metadata.num_columns
-        else:
-            import pyarrow.orc as orc
-
-            columns = len(orc.ORCFile(path).schema.names)
-        if not 1 <= columns <= 500:
-            raise ValueError("Files must contain between 1 and 500 columns.")
-        batch_rows = max(1_000, min(_CHART_BATCH_ROWS, 1_000_000 // columns))
-        batches = _iter_batches(path, normalized_type, batch_rows)
-    else:
-        if size > MAX_NON_STREAMING_ANALYSIS_SIZE:
-            raise ValueError(
-                f"{normalized_type.upper()} files larger than 8 MB cannot be charted safely yet. "
-                "Save the file as CSV or Parquet first."
-            )
-        batches = iter([load_dataset_dataframe(path.read_bytes(), normalized_type)])
-
-    expected_columns = None
-    rows_seen = 0
+    batches = load_and_prepare(
+        path,
+        file_type,
+        as_batches=True,
+        max_batch_rows=_CHART_BATCH_ROWS,
+    )
     for batch in batches:
-        prepared, _ = prepare_dataframe_with_report(batch, infer_numeric=False)
-        names = list(map(str, prepared.columns))
-        if expected_columns is None:
-            expected_columns = names
-        elif names != expected_columns:
-            raise ValueError("The file has inconsistent column names between data batches.")
-        rows_seen += len(prepared)
-        if rows_seen > MAX_DATASET_ROWS:
-            raise ValueError(f"Files may contain at most {MAX_DATASET_ROWS:,} data rows.")
-        yield prepared
+        yield batch.dataframe
 
 
 def _empty_stream_result(request: dict, total_rows: int, filtered_rows: int, columns: list[str]) -> dict:
@@ -318,6 +362,9 @@ def build_interactive_chart_from_source(
     path = get_dataset_file_path(file_path)
     overrides = type_overrides or {}
     chart_type = request["chart_type"]
+    date_inferences = _infer_source_date_formats(
+        path, file_type, request, overrides
+    )
     selected_columns = [
         request.get(key)
         for key in ("category_column", "series_column", "date_column", "measure_column", "x_column", "y_column", "z_column")
@@ -326,7 +373,11 @@ def build_interactive_chart_from_source(
     total_rows = 0
     filtered_rows = 0
     columns: list[str] = []
-    warnings: list[str] = []
+    warnings: list[str] = [
+        f"Date column '{column}' has ambiguous or inconsistent formats and was not parsed."
+        for column, inference in date_inferences.items()
+        if inference.ambiguous
+    ]
 
     if chart_type == "histogram":
         measure = request.get("measure_column")
@@ -337,7 +388,9 @@ def build_interactive_chart_from_source(
             total_rows += len(batch)
             if not columns:
                 columns = list(map(str, batch.columns))
-            filtered, _ = _filtered_frame(batch, request, overrides)
+            filtered, _ = _filtered_frame(
+                batch, request, overrides, date_inferences
+            )
             filtered_rows += len(filtered)
             values = _numeric(filtered[measure]).dropna()
             if len(values):
@@ -345,12 +398,17 @@ def build_interactive_chart_from_source(
                 maximum = max(maximum, float(values.max()))
                 numeric_count += len(values)
         if not numeric_count:
-            return _empty_stream_result(request, total_rows, filtered_rows, selected_columns)
+            return {
+                **_empty_stream_result(request, total_rows, filtered_rows, selected_columns),
+                "warnings": warnings,
+            }
         bin_count = min(20, max(1, int(math.ceil(math.sqrt(numeric_count)))) )
         edges = np.histogram_bin_edges(np.array([minimum, maximum]), bins=bin_count)
         counts = np.zeros(len(edges) - 1, dtype=np.int64)
         for batch in _source_batches(path, file_type):
-            filtered, _ = _filtered_frame(batch, request, overrides)
+            filtered, _ = _filtered_frame(
+                batch, request, overrides, date_inferences
+            )
             values = _numeric(filtered[measure]).dropna()
             if len(values):
                 counts += np.histogram(values.to_numpy(dtype=float), bins=edges)[0]
@@ -363,6 +421,7 @@ def build_interactive_chart_from_source(
             "empty": False,
             "points": points,
             "measure_column": measure,
+            "warnings": warnings,
         }
 
     category = request.get("category_column") or request.get("date_column")
@@ -400,7 +459,9 @@ def build_interactive_chart_from_source(
             columns = list(map(str, batch.columns))
         if series_column and series_column not in columns:
             raise ValueError("Choose a valid column for the chart breakdown.")
-        filtered, _ = _filtered_frame(batch, request, overrides)
+        filtered, _ = _filtered_frame(
+            batch, request, overrides, date_inferences
+        )
         filtered_rows += len(filtered)
         if filtered.empty:
             continue
@@ -429,7 +490,7 @@ def build_interactive_chart_from_source(
             continue
 
         if chart_type == "line":
-            dates = pd.to_datetime(filtered[category], errors="coerce", format="mixed", utc=True)
+            dates = _date_values(filtered[category], category, date_inferences)
             numeric = _numeric(filtered[measure]) if measure else pd.Series([np.nan] * len(filtered), index=filtered.index)
             rows = list(zip(dates.tolist(), numeric.tolist()))
             for date_value, numeric_value in rows:

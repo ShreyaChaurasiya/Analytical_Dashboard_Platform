@@ -1,10 +1,12 @@
-"""Bounded-memory readers used by background analysis jobs."""
+"""Shared loading and preparation for analysis, charting, and previews."""
 
 import csv
+import math
 import zipfile
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
-from typing import Callable, Iterator
+from typing import Callable, Iterator, Literal, overload
 
 import pandas as pd
 
@@ -16,6 +18,11 @@ from app.services.processing_service import (
 from app.services.validation_service import MAX_DATASET_ROWS, load_dataset_dataframe
 
 MAX_NON_STREAMING_ANALYSIS_SIZE = 8 * 1024 * 1024
+MAX_API_REQUEST_FILE_SIZE = MAX_NON_STREAMING_ANALYSIS_SIZE
+STREAMING_ANALYSIS_FILE_TYPES = frozenset({"csv", "tsv", "txt", "parquet", "orc"})
+API_REQUEST_FILE_SIZE_ERROR = (
+    "Interactive analysis queries and charts are limited to files up to 8 MB."
+)
 MAX_ANALYSIS_FILE_SIZE = 1024 * 1024 * 1024
 MAX_WORKBOOK_EXPANDED_SIZE = 128 * 1024 * 1024
 MAX_WORKBOOK_COMPRESSION_RATIO = 40
@@ -32,6 +39,26 @@ class AnalysisInput:
     exact_missing_by_column: dict[str, int]
     sampled: bool
     type_overrides: dict[str, str]
+    preparation_summary: dict
+
+
+def validate_analysis_file_size(file_type: str, file_size: int) -> None:
+    normalized_type = file_type.lower().lstrip(".")
+    if file_size > MAX_ANALYSIS_FILE_SIZE:
+        raise ValueError("Analysis supports files up to 1 GiB.")
+    if (
+        normalized_type not in STREAMING_ANALYSIS_FILE_TYPES
+        and file_size > MAX_NON_STREAMING_ANALYSIS_SIZE
+    ):
+        raise ValueError(
+            f"{normalized_type.upper()} files larger than 8 MB cannot be processed safely yet. "
+            "Use CSV, TSV, TXT, Parquet, or ORC for larger files, or upload a smaller file."
+        )
+
+
+@dataclass(frozen=True)
+class PreparedBatch:
+    dataframe: pd.DataFrame
     preparation_summary: dict
 
 
@@ -63,10 +90,18 @@ def _estimate_delimited_rows(path: Path) -> int:
     return max(0, physical_lines - 1)  # Exclude the header line.
 
 
-def _check_workbook_archive(path: Path) -> None:
-    if path.suffix.lower() not in {".xlsx", ".ods"} or not zipfile.is_zipfile(path):
+def _check_workbook_archive(path: Path | bytes, file_type: str | None = None) -> None:
+    if isinstance(path, bytes):
+        if file_type not in {"xlsx", "ods"}:
+            return
+        source = BytesIO(path)
+    else:
+        if path.suffix.lower() not in {".xlsx", ".ods"}:
+            return
+        source = path
+    if not zipfile.is_zipfile(source):
         return
-    with zipfile.ZipFile(path) as archive:
+    with zipfile.ZipFile(source) as archive:
         entries = archive.infolist()
     expanded_size = sum(entry.file_size for entry in entries)
     compressed_size = max(1, sum(entry.compress_size for entry in entries))
@@ -114,8 +149,137 @@ def _iter_batches(path: Path, file_type: str, batch_rows: int) -> Iterator[pd.Da
     )
 
 
+def _streaming_column_count(path: Path, file_type: str) -> int:
+    if file_type in {"csv", "tsv", "txt"}:
+        return len(
+            pd.read_csv(
+                path,
+                sep=_text_delimiter(path, file_type),
+                nrows=0,
+                encoding="utf-8-sig",
+            ).columns
+        )
+    if file_type == "parquet":
+        import pyarrow.parquet as parquet
+
+        return parquet.ParquetFile(path).metadata.num_columns
+    import pyarrow.orc as orc
+
+    return len(orc.ORCFile(path).schema.names)
+
+
+def _expected_stream_rows(path: Path, file_type: str) -> int:
+    if file_type in {"csv", "tsv", "txt"}:
+        return _estimate_delimited_rows(path)
+    if file_type == "parquet":
+        import pyarrow.parquet as parquet
+
+        return parquet.ParquetFile(path).metadata.num_rows
+    import pyarrow.orc as orc
+
+    return orc.ORCFile(path).metadata.nrows
+
+
+def _iter_prepared_batches(
+    source: Path | bytes,
+    file_type: str,
+    *,
+    max_batch_rows: int,
+) -> Iterator[PreparedBatch]:
+    normalized_type = file_type.lower().lstrip(".")
+    if isinstance(source, bytes):
+        if not source:
+            raise ValueError("The selected file is empty.")
+        validate_analysis_file_size(normalized_type, len(source))
+        _check_workbook_archive(source, normalized_type)
+        prepared, preparation_summary = prepare_dataframe_with_report(
+            load_dataset_dataframe(source, normalized_type)
+        )
+        yield PreparedBatch(prepared, preparation_summary)
+        return
+
+    path = source
+    size = path.stat().st_size
+    if size <= 0:
+        raise ValueError("The selected file is empty.")
+    validate_analysis_file_size(normalized_type, size)
+
+    if normalized_type not in STREAMING_ANALYSIS_FILE_TYPES:
+        _check_workbook_archive(path)
+        prepared, preparation_summary = prepare_dataframe_with_report(
+            load_dataset_dataframe(path.read_bytes(), normalized_type)
+        )
+        yield PreparedBatch(prepared, preparation_summary)
+        return
+
+    column_count = _streaming_column_count(path, normalized_type)
+    if column_count < 1 or column_count > 500:
+        raise ValueError("Files must contain between 1 and 500 columns.")
+    batch_rows = max(
+        1_000,
+        min(max_batch_rows, TARGET_CHUNK_CELLS // column_count),
+    )
+    row_count = 0
+    expected_columns = None
+    batches = _iter_batches(path, normalized_type, batch_rows)
+    try:
+        for batch in batches:
+            prepared, preparation_summary = prepare_dataframe_with_report(
+                batch, infer_numeric=False
+            )
+            names = list(map(str, prepared.columns))
+            if len(names) != column_count:
+                raise ValueError(
+                    "The file has inconsistent columns between data batches."
+                )
+            if expected_columns is None:
+                expected_columns = names
+            elif names != expected_columns:
+                raise ValueError(
+                    "The file has inconsistent column names between data batches."
+                )
+            row_count += len(prepared)
+            if row_count > MAX_DATASET_ROWS:
+                raise ValueError(
+                    f"Files may contain at most {MAX_DATASET_ROWS:,} data rows."
+                )
+            yield PreparedBatch(prepared, preparation_summary)
+    finally:
+        close = getattr(batches, "close", None)
+        if close:
+            close()
+    if row_count == 0:
+        raise ValueError("Add at least one data row after the column headings.")
+
+
 def _sample_limit(column_count: int) -> int:
     return max(1, min(MAX_SAMPLE_ROWS, MAX_SAMPLE_CELLS // max(1, column_count)))
+
+
+def _numeric_values(series: pd.Series) -> pd.Series:
+    if pd.api.types.is_numeric_dtype(series):
+        values = pd.to_numeric(series, errors="coerce").dropna()
+        return values[values.map(lambda value: math.isfinite(float(value)))]
+    return series.map(parse_numeric_value).dropna()
+
+
+def _numeric_aggregates(
+    data: pd.DataFrame,
+    preserved_identifiers: set[str] | None = None,
+) -> dict[str, dict[str, int | float]]:
+    aggregates = {}
+    identifiers = preserved_identifiers or set()
+    for column in data.columns:
+        name = str(column)
+        if name in identifiers or _looks_like_identifier(name, data[column].dropna()):
+            continue
+        values = _numeric_values(data[column])
+        if values.size:
+            aggregates[name] = {
+                "count": len(values),
+                "sum": math.fsum(float(value) for value in values),
+            }
+    return aggregates
 
 
 def _sample_batch(
@@ -144,11 +308,12 @@ def _sample_batch(
     return pd.concat([old_sample, new_sample], ignore_index=True)
 
 
-def load_analysis_input(
-    path: Path,
+def _collect_analysis_input(
+    source: Path | bytes,
     file_type: str,
     *,
     report_progress: Callable[[int], None] | None = None,
+    max_batch_rows: int = 100_000,
 ) -> AnalysisInput:
     """Stream supported large-file formats and cap formats without batch readers.
 
@@ -156,22 +321,20 @@ def load_analysis_input(
     counts remain exact; distributional statistics and outlier checks use the sample.
     """
     normalized_type = file_type.lower().lstrip(".")
-    size = path.stat().st_size
-    if size <= 0:
-        raise ValueError("The selected file is empty.")
-    if size > MAX_ANALYSIS_FILE_SIZE:
-        raise ValueError("Analysis supports files up to 1 GiB.")
 
-    streaming_types = {"csv", "tsv", "txt", "parquet", "orc"}
-    if normalized_type not in streaming_types:
-        if size > MAX_NON_STREAMING_ANALYSIS_SIZE:
-            raise ValueError(
-                f"{normalized_type.upper()} files larger than 8 MB cannot be analyzed safely yet. "
-                "Use CSV, TSV, TXT, Parquet, or ORC for larger files, or upload a smaller file."
+    if (
+        isinstance(source, bytes)
+        or normalized_type not in STREAMING_ANALYSIS_FILE_TYPES
+    ):
+        batch = next(
+            _iter_prepared_batches(
+                source, normalized_type, max_batch_rows=max_batch_rows
             )
-        _check_workbook_archive(path)
-        prepared, preparation_summary = prepare_dataframe_with_report(
-            load_dataset_dataframe(path.read_bytes(), normalized_type)
+        )
+        prepared = batch.dataframe
+        batch.preparation_summary["numeric_aggregates"] = _numeric_aggregates(
+            prepared,
+            set(batch.preparation_summary.get("preserved_identifier_columns", [])),
         )
         missing_by_column = {
             str(column): int(prepared[column].isna().sum()) for column in prepared.columns
@@ -183,66 +346,45 @@ def load_analysis_input(
             exact_missing_by_column=missing_by_column,
             sampled=False,
             type_overrides={},
-            preparation_summary=preparation_summary,
+            preparation_summary=batch.preparation_summary,
         )
 
     # Bound both the parser batch and the retained sample by approximate cell count.
-    if normalized_type in {"csv", "tsv", "txt"}:
-        columns = len(
-            pd.read_csv(
-                path,
-                sep=_text_delimiter(path, normalized_type),
-                nrows=0,
-                encoding="utf-8-sig",
-            ).columns
-        )
-    elif normalized_type == "parquet":
-        import pyarrow.parquet as parquet
-
-        columns = parquet.ParquetFile(path).metadata.num_columns
-    else:
-        import pyarrow.orc as orc
-
-        columns = len(orc.ORCFile(path).schema.names)
+    path = source
+    columns = _streaming_column_count(path, normalized_type)
     if columns < 1 or columns > 500:
         raise ValueError("Files must contain between 1 and 500 columns.")
 
-    batch_rows = max(1000, min(100_000, TARGET_CHUNK_CELLS // columns))
+    batch_rows = max(1000, min(max_batch_rows, TARGET_CHUNK_CELLS // columns))
     sample_limit = _sample_limit(columns)
     sample: pd.DataFrame | None = None
     row_count = 0
     missing_by_column: dict[str, int] = {}
     numeric_parseable: dict[str, int] = {}
     numeric_populated: dict[str, int] = {}
+    numeric_counts: dict[str, int] = {}
+    numeric_sums: dict[str, float] = {}
     preparation_summary = {
         "trimmed_headers": [],
         "trimmed_text_values": {},
         "normalized_missing_values": {},
         "numeric_parseable_values": {},
         "numeric_populated_values": {},
+        "numeric_unparseable_examples": {},
+        "numeric_aggregates": {},
         "numeric_columns": [],
         "partially_numeric_columns": [],
         "preserved_identifier_columns": [],
     }
     last_progress = 0
-    if normalized_type in {"csv", "tsv", "txt"}:
-        expected_rows = _estimate_delimited_rows(path)
-    elif normalized_type == "parquet":
-        import pyarrow.parquet as parquet
-
-        expected_rows = parquet.ParquetFile(path).metadata.num_rows
-    else:
-        import pyarrow.orc as orc
-
-        expected_rows = orc.ORCFile(path).metadata.nrows
-    batches = _iter_batches(path, normalized_type, batch_rows)
+    expected_rows = _expected_stream_rows(path, normalized_type)
+    batches = _iter_prepared_batches(
+        path, normalized_type, max_batch_rows=batch_rows
+    )
     try:
-        for index, batch in enumerate(batches):
-            prepared, batch_summary = prepare_dataframe_with_report(
-                batch, infer_numeric=False
-            )
-            if len(prepared.columns) != columns:
-                raise ValueError("The file has inconsistent columns between data batches.")
+        for index, prepared_batch in enumerate(batches):
+            prepared = prepared_batch.dataframe
+            batch_summary = prepared_batch.preparation_summary
             if not missing_by_column:
                 missing_by_column = {str(column): 0 for column in prepared.columns}
                 preparation_summary["trimmed_headers"] = batch_summary["trimmed_headers"]
@@ -265,6 +407,16 @@ def load_analysis_input(
                     numeric_populated.get(column_name, 0)
                     + batch_summary["numeric_populated_values"].get(column_name, 0)
                 )
+                numeric_values = _numeric_values(prepared[column])
+                numeric_counts[column_name] = (
+                    numeric_counts.get(column_name, 0) + len(numeric_values)
+                )
+                numeric_sums[column_name] = math.fsum(
+                    (
+                        numeric_sums.get(column_name, 0.0),
+                        *(float(value) for value in numeric_values),
+                    )
+                )
                 preparation_summary["trimmed_text_values"][column_name] = (
                     preparation_summary["trimmed_text_values"].get(column_name, 0)
                     + batch_summary["trimmed_text_values"].get(column_name, 0)
@@ -275,6 +427,14 @@ def load_analysis_input(
                 )
                 preparation_summary["numeric_parseable_values"][column_name] = numeric_parseable[column_name]
                 preparation_summary["numeric_populated_values"][column_name] = numeric_populated[column_name]
+                for value in batch_summary.get(
+                    "numeric_unparseable_examples", {}
+                ).get(column_name, []):
+                    examples = preparation_summary["numeric_unparseable_examples"].setdefault(
+                        column_name, []
+                    )
+                    if value not in examples and len(examples) < 5:
+                        examples.append(value)
                 if (
                     column_name in batch_summary["preserved_identifier_columns"]
                     and column_name not in preparation_summary["preserved_identifier_columns"]
@@ -304,6 +464,18 @@ def load_analysis_input(
     )
     for column in sample.columns:
         name = str(column)
+        populated = row_count - missing_by_column[name]
+        if (
+            numeric_counts.get(name, 0) > 0
+            and name not in preserved_identifiers
+            and not _looks_like_identifier(name, sample[column].dropna())
+        ):
+            preparation_summary["numeric_aggregates"][name] = {
+                "count": numeric_counts[name],
+                "sum": numeric_sums[name],
+            }
+    for column in sample.columns:
+        name = str(column)
         populated = numeric_populated.get(name, 0)
         parseable = numeric_parseable.get(name, 0)
         if (
@@ -328,4 +500,45 @@ def load_analysis_input(
         sampled=row_count > len(sample),
         type_overrides=type_overrides,
         preparation_summary=preparation_summary,
+    )
+
+
+@overload
+def load_and_prepare(
+    source: Path | bytes,
+    file_type: str,
+    *,
+    as_batches: Literal[True],
+    max_batch_rows: int = 100_000,
+) -> Iterator[PreparedBatch]: ...
+
+
+@overload
+def load_and_prepare(
+    source: Path | bytes,
+    file_type: str,
+    *,
+    as_batches: Literal[False] = False,
+    max_batch_rows: int = 100_000,
+    report_progress: Callable[[int], None] | None = None,
+) -> AnalysisInput: ...
+
+
+def load_and_prepare(
+    source: Path | bytes,
+    file_type: str,
+    *,
+    as_batches: bool = False,
+    max_batch_rows: int = 100_000,
+    report_progress: Callable[[int], None] | None = None,
+) -> AnalysisInput | Iterator[PreparedBatch]:
+    if as_batches:
+        return _iter_prepared_batches(
+            source, file_type, max_batch_rows=max_batch_rows
+        )
+    return _collect_analysis_input(
+        source,
+        file_type,
+        report_progress=report_progress,
+        max_batch_rows=max_batch_rows,
     )

@@ -1,24 +1,21 @@
 """Build bounded-data comparisons for the guided dashboard."""
 
 import math
-import re
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from app.services.analysis_service import build_classification_model
+from app.services.processing_service import (
+    has_column_name_term,
+    infer_datetime_format,
+    parse_datetime_series,
+)
 
 MIN_COMBINED_GROUP_SIZE = 30
 MAX_CATEGORICAL_VALUES = 12
 AFFIRMATIVE_VALUES = {"1", "pass", "true", "yes"}
-IDENTIFIER_NAME = re.compile(
-    r"(^|[_\s-])(id|uuid|guid|hash|key|identifier|serial|no)([_\s-]|$)|"
-    r"(id|uuid|guid|hash|key|identifier|serial)$",
-    re.IGNORECASE,
-)
-
-
 def _clean_strings(series: pd.Series) -> pd.Series:
     return series.astype("string").str.strip().replace("", pd.NA)
 
@@ -26,12 +23,16 @@ def _clean_strings(series: pd.Series) -> pd.Series:
 def _is_identifier(name: str, metadata: dict[str, Any]) -> bool:
     return (
         metadata.get("classification") == "identifier"
-        or bool(IDENTIFIER_NAME.search(name))
+        or has_column_name_term(
+            name, ("id", "uuid", "guid", "hash", "key", "identifier", "serial", "no")
+        )
     )
 
 
 def _column_kind(series: pd.Series, metadata: dict[str, Any]) -> str:
     inferred_type = metadata.get("inferred_type")
+    if metadata.get("date_format_ambiguous"):
+        return "categorical"
     if inferred_type in {"numeric", "datetime", "boolean", "categorical"}:
         return inferred_type
 
@@ -44,8 +45,8 @@ def _column_kind(series: pd.Series, metadata: dict[str, Any]) -> str:
     numeric = pd.to_numeric(values, errors="coerce")
     if numeric.notna().all():
         return "numeric"
-    dates = pd.to_datetime(values, errors="coerce", format="mixed", utc=True)
-    if dates.notna().all():
+    date_inference = infer_datetime_format(values)
+    if date_inference.date_format is not None or date_inference.is_datetime:
         return "datetime"
     return "categorical"
 
@@ -55,14 +56,17 @@ def _numeric_series(series: pd.Series) -> pd.Series:
     return numeric.where(np.isfinite(numeric))
 
 
-def _date_series(series: pd.Series) -> pd.Series:
-    return pd.to_datetime(series, errors="coerce", format="mixed", utc=True)
+def _date_series(series: pd.Series, date_format: str | None = None) -> pd.Series:
+    if date_format is None:
+        date_format = infer_datetime_format(series).date_format
+    return parse_datetime_series(series, date_format)
 
 
 def _topic_groups(
     data: pd.DataFrame,
     name: str,
     kind: str,
+    date_format: str | None = None,
 ) -> list[tuple[str, pd.Series]]:
     series = data[name]
     if kind in {"categorical", "boolean"}:
@@ -108,7 +112,7 @@ def _topic_groups(
         ]
 
     if kind == "datetime":
-        dates = _date_series(series)
+        dates = _date_series(series, date_format)
         months = dates.dt.strftime("%Y-%m")
         month_values = sorted(months.dropna().unique().tolist())
         if 2 <= len(month_values) <= 24:
@@ -165,7 +169,7 @@ def build_guided_dashboard_options(
         )
         can_be_topic = (
             not identifier
-            and len(_topic_groups(data, name, kind)) >= 2
+            and len(_topic_groups(data, name, kind, metadata.get("date_format"))) >= 2
         )
         outcome_values = values
         options.append(
@@ -400,7 +404,12 @@ def build_guided_dashboard(
     topic_groups = []
     for name in topic_columns:
         kind = _column_kind(data[name], metadata_by_name.get(name, {}))
-        groups = _topic_groups(data, name, kind)
+        groups = _topic_groups(
+            data,
+            name,
+            kind,
+            metadata_by_name.get(name, {}).get("date_format"),
+        )
         if len(groups) < 2:
             raise ValueError(f"{name} does not have enough usable groups to compare.")
         topic_groups.append(groups)

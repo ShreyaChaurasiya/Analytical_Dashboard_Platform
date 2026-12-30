@@ -6,6 +6,7 @@ from enum import Enum
 from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Integer, JSON, String, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.core.identity_encryption import EncryptedIdentityNumber
 from app.db.session import Base
 
 
@@ -31,13 +32,16 @@ class User(Base):
     job_title: Mapped[str | None] = mapped_column(String(120), nullable=True)
     address: Mapped[str | None] = mapped_column(Text, nullable=True)
     identity_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
-    identity_number: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    identity_number: Mapped[str | None] = mapped_column(EncryptedIdentityNumber(), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default=RegistrationStatus.PENDING.value, nullable=False)
     role: Mapped[str] = mapped_column(
         String(20), default="analyst", server_default="analyst", nullable=False
     )
     username: Mapped[str | None] = mapped_column(String(80), unique=True, nullable=True)
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    token_version: Mapped[int] = mapped_column(
+        Integer, default=1, server_default=text("1"), nullable=False
+    )
     must_reset_password: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     temporary_password_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     preferences: Mapped[dict] = mapped_column(

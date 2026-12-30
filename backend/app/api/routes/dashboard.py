@@ -37,6 +37,11 @@ from app.services.storage_service import (
 router = APIRouter(tags=["dashboard"])
 logger = logging.getLogger(__name__)
 
+_INVALID_QUALITY_ISSUE_TYPES = {
+    "inconsistent_numeric_values",
+    "non_finite_numeric_values",
+}
+
 
 @router.get(
     "/datasets/{dataset_id}/dashboard",
@@ -202,6 +207,72 @@ def _csv_value(value: str) -> str:
     return value
 
 
+def _report_count_query(owner_id: int, dataset_id: int | None = None):
+    query = (
+        select(func.count(Report.id))
+        .join(Dataset, Dataset.id == Report.dataset_id)
+        .where(Dataset.owner_id == owner_id)
+    )
+    if dataset_id is not None:
+        query = query.where(Report.dataset_id == dataset_id)
+    return query
+
+
+def _quality_score_summary(
+    dataset: Dataset,
+    analysis: Analysis | None,
+    issues: list[QualityIssue],
+) -> dict | None:
+    summary = dataset_summary(dataset)
+    if (
+        analysis is None
+        or not summary.row_count
+        or not summary.column_count
+        or summary.missing_cells is None
+    ):
+        return None
+
+    row_count = summary.row_count
+    total_cells = row_count * summary.column_count
+    scope = analysis.results.get("analysis_scope") or {}
+    sampled = bool(scope.get("sampled"))
+    sampled_rows = max(1, int(scope.get("rows_analyzed") or row_count)) if sampled else row_count
+    duplicate_rows = int(analysis.results.get("duplicate_rows") or 0)
+    exact_invalid_values = 0
+    sampled_invalid_values = 0
+    for issue in issues:
+        if issue.issue_type not in _INVALID_QUALITY_ISSUE_TYPES:
+            continue
+        details = issue.details or {}
+        exact = "exact" in str(details.get("scope") or "").lower()
+        exact = exact or not (details.get("analysis_scope") or {}).get("sampled")
+        if exact:
+            exact_invalid_values += issue.affected_rows
+        else:
+            sampled_invalid_values += issue.affected_rows
+
+    missing_penalty = min(100, summary.missing_cells / total_cells * 100)
+    duplicate_penalty = min(100, duplicate_rows / sampled_rows * 100)
+    sampled_cells = sampled_rows * summary.column_count
+    invalid_penalty = min(
+        100,
+        exact_invalid_values / total_cells * 100
+        + sampled_invalid_values / sampled_cells * 100,
+    )
+    score = max(0, round(100 - missing_penalty - duplicate_penalty - invalid_penalty))
+    return {
+        "score": score,
+        "missing_cells": summary.missing_cells,
+        "duplicate_rows": duplicate_rows,
+        "invalid_values": exact_invalid_values + sampled_invalid_values,
+        "missing_penalty": missing_penalty,
+        "duplicate_penalty": duplicate_penalty,
+        "invalid_penalty": invalid_penalty,
+        "duplicate_scope": "sample" if sampled else "full",
+        "invalid_scope": "sample/mixed" if sampled_invalid_values else "full",
+    }
+
+
 @router.post("/exports/summary", response_model=DashboardExportSummary, status_code=status.HTTP_201_CREATED)
 def create_dashboard_summary_export(
     request: DashboardExportCreate,
@@ -222,22 +293,65 @@ def create_dashboard_summary_export(
             query = query.where(Dataset.created_at >= cutoff)
         datasets = db.scalars(query).all()
 
-    scores = []
+    dataset_ids = [dataset.id for dataset in datasets]
+    analyses = db.scalars(
+        select(Analysis)
+        .where(Analysis.dataset_id.in_(dataset_ids))
+        .order_by(Analysis.created_at.desc(), Analysis.id.desc())
+    ).all() if dataset_ids else []
+    latest_analyses = {}
+    for analysis in analyses:
+        latest_analyses.setdefault(analysis.dataset_id, analysis)
+    analysis_ids = [analysis.id for analysis in latest_analyses.values()]
+    quality_issues = db.scalars(
+        select(QualityIssue).where(QualityIssue.analysis_id.in_(analysis_ids))
+    ).all() if analysis_ids else []
+    issues_by_analysis: dict[int, list[QualityIssue]] = {}
+    for issue in quality_issues:
+        issues_by_analysis.setdefault(issue.analysis_id, []).append(issue)
+    score_summaries = []
     for dataset in datasets:
-        summary = dataset_summary(dataset)
-        cells = (summary.row_count or 0) * (summary.column_count or 0)
-        if cells and summary.missing_cells is not None:
-            scores.append(round(max(0, cells - summary.missing_cells) / cells * 100))
+        analysis = latest_analyses.get(dataset.id)
+        summary = _quality_score_summary(
+            dataset,
+            analysis,
+            issues_by_analysis.get(analysis.id, []) if analysis is not None else [],
+        )
+        if summary is not None:
+            score_summaries.append(summary)
+    scores = [summary["score"] for summary in score_summaries]
     quality_score = (
         str(round(sum(scores) / len(scores)))
         if scores
         else "Not available"
     )
+    if len(score_summaries) == 1:
+        quality_summary = score_summaries[0]
+        quality_breakdown = (
+            f"Missing cells: {quality_summary['missing_cells']} "
+            f"({quality_summary['missing_penalty']:.1f} points); "
+            f"duplicate rows: {quality_summary['duplicate_rows']} "
+            f"({quality_summary['duplicate_penalty']:.1f} points, "
+            f"{quality_summary['duplicate_scope']}); "
+            f"invalid values: {quality_summary['invalid_values']} "
+            f"({quality_summary['invalid_penalty']:.1f} points, "
+            f"{quality_summary['invalid_scope']})."
+        )
+    elif score_summaries:
+        count = len(score_summaries)
+        quality_breakdown = (
+            f"Average per dataset: missing cells "
+            f"{sum(item['missing_penalty'] for item in score_summaries) / count:.1f} points; "
+            f"duplicate rows "
+            f"{sum(item['duplicate_penalty'] for item in score_summaries) / count:.1f} points; "
+            f"invalid values "
+            f"{sum(item['invalid_penalty'] for item in score_summaries) / count:.1f} points."
+        )
+    else:
+        quality_breakdown = "Not available until analysis completes."
 
     report_count = db.scalar(
-        select(func.count(Report.id))
-        .join(Dataset, Dataset.id == Report.dataset_id)
-        .where(Dataset.owner_id == current_user.id)
+        _report_count_query(current_user.id, request.dataset_id)
     ) or 0
 
     dataset_name = "All uploaded datasets"
@@ -267,6 +381,7 @@ def create_dashboard_summary_export(
     writer.writerow(["item", "value"])
     writer.writerow(["Dataset", _csv_value(dataset_name)])
     writer.writerow(["Data quality score", quality_score if quality_score == "Not available" else f"{quality_score}%"])
+    writer.writerow(["Quality score breakdown", quality_breakdown])
     writer.writerow(["Reports generated", str(report_count)])
     writer.writerow(["Pending reviews", pending_reviews])
     writer.writerow(["Column names", _csv_value(headers)])
@@ -282,6 +397,7 @@ def create_dashboard_summary_export(
 
     record = DashboardExport(
         user_id=current_user.id,
+        dataset_id=request.dataset_id,
         file_name=file_name,
         file_path=str(stored_path),
     )

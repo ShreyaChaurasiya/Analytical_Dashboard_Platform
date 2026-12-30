@@ -222,12 +222,11 @@ def load_dataset_dataframe(content: bytes, file_type: str) -> pd.DataFrame:
 
 
 def parse_delimited_file(content: bytes, file_type: str) -> DatasetPreview:
-    data = load_dataset_dataframe(content, file_type)
+    from app.services.analysis_input_service import load_and_prepare
+
+    loaded = load_and_prepare(content, file_type)
+    data = loaded.dataframe
     headers = list(data.columns)
-    missing_mask = data.isna() | data.map(
-        lambda value: isinstance(value, str) and not value.strip()
-    )
-    missing_cells = int(missing_mask.sum().sum())
     preview_rows = [
         [_cell_to_text(value) for value in row]
         for row in data.head(10).itertuples(index=False, name=None)
@@ -235,7 +234,7 @@ def parse_delimited_file(content: bytes, file_type: str) -> DatasetPreview:
     return DatasetPreview(
         headers=headers,
         preview_rows=preview_rows,
-        row_count=len(data),
+        row_count=loaded.row_count,
         column_count=len(headers),
-        missing_cells=missing_cells,
+        missing_cells=loaded.exact_missing_cells,
     )

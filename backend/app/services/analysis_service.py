@@ -1,7 +1,17 @@
 """Descriptive statistics and inferred column types."""
 
+import re
+
 import numpy as np
 import pandas as pd
+
+from app.services.processing_service import (
+    DateFormatInference,
+    has_column_name_term,
+    infer_datetime_format,
+    parse_numeric_value,
+    parse_datetime_series,
+)
 
 
 def _missing_mask(series: pd.Series) -> pd.Series:
@@ -49,7 +59,8 @@ def filter_dataframe(data: pd.DataFrame, filters: dict[str, object]) -> pd.DataF
                 numeric = pd.to_numeric(filtered[column], errors="coerce")
                 filtered = filtered[numeric <= float(selection["max"])]
             if "start" in selection or "end" in selection:
-                dates = pd.to_datetime(filtered[column], errors="coerce", format="mixed", utc=True)
+                date_format = infer_datetime_format(data[column]).date_format
+                dates = parse_datetime_series(filtered[column], date_format)
                 if selection.get("start"):
                     filtered = filtered[dates >= pd.to_datetime(selection["start"], utc=True)]
                 if selection.get("end"):
@@ -110,10 +121,13 @@ def _looks_like_identifier_name(name: str) -> bool:
         not lowered
         or lowered.isdigit()
         or lowered.startswith("unnamed:")
-        or any(term in lowered.replace("-", "_").replace(" ", "_").split("_") for term in (
-            "id", "uuid", "guid", "hash", "key", "identifier", "code", "ip", "addr", "address", "mac",
-        ))
-        or lowered.endswith(("id", "uuid", "guid", "hash", "key", "identifier", "code"))
+        or has_column_name_term(
+            name,
+            (
+                "id", "uuid", "guid", "hash", "key", "identifier", "code",
+                "ip", "addr", "address", "mac",
+            ),
+        )
     )
 
 
@@ -130,20 +144,25 @@ def _categorical_feature_values(series: pd.Series, limit: int = 8) -> pd.Series:
 
 def _semantic_classification(name: str, values: pd.Series, inferred_type: str) -> str:
     """Add dashboard-oriented meaning without changing the base inferred type."""
-    lowered_name = str(name).strip().casefold().replace(" ", "_")
     text = values.astype(str).str.strip().str.casefold()
-    identifier_terms = ("id", "uuid", "guid", "hash", "key", "identifier", "code")
     if _looks_like_identifier_name(name):
         return "identifier"
-    if any(term in lowered_name for term in ("currency", "amount", "revenue", "sales", "price", "cost", "profit", "income")):
+    if has_column_name_term(
+        name, ("currency", "amount", "revenue", "sales", "price", "cost", "profit", "income")
+    ):
         return "currency"
-    if any(term in lowered_name for term in ("percent", "percentage", "rate", "ratio")) or (
+    if has_column_name_term(name, ("percent", "percentage", "rate", "ratio")) or (
         len(text) and text.str.endswith("%").all()
     ):
         return "percentage"
-    if any(term in lowered_name for term in ("duration", "elapsed", "time_taken", "latency", "seconds", "minutes", "hours")):
+    if has_column_name_term(
+        name, ("duration", "elapsed", "time_taken", "latency", "seconds", "minutes", "hours")
+    ):
         return "duration"
-    if any(term in lowered_name for term in ("country", "state", "province", "city", "latitude", "longitude", "postal", "zipcode", "zip_code")):
+    if has_column_name_term(
+        name,
+        ("country", "state", "province", "city", "latitude", "longitude", "postal", "zipcode", "zip_code"),
+    ):
         return "geographic"
     ordinal_levels = {"very low", "low", "medium", "high", "very high", "poor", "fair", "good", "excellent", "small", "medium", "large"}
     if inferred_type == "categorical" and len(text) >= 2 and text.nunique() <= 7 and set(text.unique()).issubset(ordinal_levels):
@@ -155,12 +174,19 @@ def _is_identifier(name: str, series: pd.Series) -> bool:
     if _looks_like_identifier_name(name):
         return True
     values = series.dropna()
+    numeric = _numeric_values(values)
+    parsed_values = values.map(parse_numeric_value).dropna()
+    if (
+        (len(numeric) and (numeric % 1 != 0).any())
+        or (len(parsed_values) and (parsed_values % 1 != 0).any())
+    ):
+        return False
     return len(values) > 0 and values.nunique(dropna=True) == len(values) and len(values) >= 20
 
 
 def _is_calendar_year(name: str, values: pd.Series) -> bool:
     """Calendar years are dimensions, not quantities to average or sum."""
-    if not any(term in str(name).casefold() for term in ("year", "yr")):
+    if not has_column_name_term(name, ("year", "yr")):
         return False
     numeric = pd.to_numeric(values, errors="coerce").dropna()
     return bool(
@@ -225,12 +251,29 @@ def _build_insights(data: pd.DataFrame, columns: list[dict], measure_column: str
     return insights
 
 
+_PREFERRED_TARGET_TERMS = {
+    "depression", "depressed", "attack", "outcome", "target", "label", "class", "response"
+}
+_POSITIVE_LABELS = {
+    "yes", "true", "1", "positive", "depressed", "at risk", "attack", "attacked",
+    "malicious", "ddos", "dos", "malware", "intrusion", "exploit", "phishing",
+    "ransomware", "portscan", "heartbleed", "infiltration", "brute force", "bot",
+}
+
+
+def _positive_label(values: pd.Series) -> str | None:
+    for value in values.unique():
+        normalized = " ".join(re.findall(r"[a-z0-9]+", str(value).casefold()))
+        if normalized in _POSITIVE_LABELS:
+            return str(value)
+    return None
+
+
 def _detect_target(
     data: pd.DataFrame,
     columns: list[dict],
     selected_target_column: str | None = None,
 ) -> tuple[str | None, str | None]:
-    preferred_terms = ("depression", "depressed", "attack", "outcome", "target", "label", "class", "response")
     if selected_target_column:
         column = next((item for item in columns if item["name"] == selected_target_column), None)
         if column is None:
@@ -238,54 +281,20 @@ def _detect_target(
         if column["classification"] == "identifier" or not 2 <= column["unique_count"] <= 20:
             raise ValueError("Choose a non-identifier column with 2 to 20 distinct values.")
         values = data[selected_target_column].dropna().astype(str).str.strip()
-        positive = next(
-            (
-                value for value in values.unique()
-                if value.casefold() in {"yes", "true", "1", "positive", "depressed", "at risk"}
-                or any(
-                    term in value.casefold()
-                    for term in (
-                        "attack", "attacked", "malicious", "ddos", "dos",
-                        "malware", "intrusion", "exploit", "phishing",
-                        "ransomware", "portscan", "heartbleed", "infiltration",
-                        "brute force", "bot",
-                    )
-                )
-            ),
-            None,
-        )
-        positive_label = None
-        if column["unique_count"] == 2:
-            positive_label = positive or str(values.value_counts().index[-1])
+        positive_label = _positive_label(values) if column["unique_count"] == 2 else None
         return selected_target_column, positive_label
 
     for column in columns:
         name = column["name"]
         if (
-            any(term in name.casefold() for term in preferred_terms)
+            has_column_name_term(name, tuple(_PREFERRED_TARGET_TERMS))
             and column["classification"] != "identifier"
             and 2 <= column["unique_count"] <= 20
         ):
             values = data[name].dropna().astype(str).str.strip()
             if column["unique_count"] > 2:
                 return name, None
-            positive = next(
-                (
-                    value for value in values.unique()
-                    if value.casefold() in {"yes", "true", "1", "positive", "depressed", "at risk"}
-                    or any(
-                        term in value.casefold()
-                        for term in (
-                            "attack", "attacked", "malicious", "ddos", "dos",
-                            "malware", "intrusion", "exploit", "phishing",
-                            "ransomware", "portscan", "heartbleed", "infiltration",
-                            "brute force", "bot",
-                        )
-                    )
-                ),
-                None,
-            )
-            return name, positive or str(values.value_counts().index[-1])
+            return name, _positive_label(values)
     return None, None
 
 
@@ -526,24 +535,26 @@ def _build_feature_distribution_charts(
     return charts
 
 
-def _column_type(series: pd.Series) -> tuple[str, pd.Series | None]:
+def _column_type(
+    series: pd.Series,
+) -> tuple[str, pd.Series | None, DateFormatInference]:
     values = series.loc[~_missing_mask(series)]
     if values.empty:
-        return "empty", None
+        return "empty", None, DateFormatInference(None)
 
     lowered = values.astype(str).str.strip().str.casefold()
     if lowered.isin({"true", "false", "yes", "no"}).all():
-        return "boolean", None
+        return "boolean", None, DateFormatInference(None)
 
     numeric = pd.to_numeric(values, errors="coerce")
     if numeric.notna().all():
-        return "numeric", numeric.where(np.isfinite(numeric)).dropna()
+        return "numeric", numeric.where(np.isfinite(numeric)).dropna(), DateFormatInference(None)
 
-    dates = pd.to_datetime(values, errors="coerce", format="mixed", utc=True)
-    if dates.notna().all():
-        return "datetime", None
+    date_inference = infer_datetime_format(values)
+    if date_inference.date_format is not None or date_inference.is_datetime:
+        return "datetime", None, date_inference
 
-    return "categorical", None
+    return "categorical", None, date_inference
 
 
 def build_classification_model(
@@ -698,6 +709,7 @@ def analyze_dataframe(
     numeric_data: dict[str, pd.Series] = {}
     datetime_data: dict[str, pd.Series] = {}
     missing_cells = 0
+    date_warnings: list[str] = []
 
     for column in data.columns:
         series = data[column]
@@ -705,15 +717,28 @@ def analyze_dataframe(
         missing_count = int(missing_mask.sum())
         missing_cells += missing_count
         non_missing = series.loc[~missing_mask]
-        inferred_type, numeric = _column_type(series)
+        inferred_type, numeric, date_inference = _column_type(series)
         if type_overrides and str(column) in type_overrides:
             inferred_type = type_overrides[str(column)]
-            numeric = None
+            numeric = (
+                _numeric_values(series)
+                if pd.api.types.is_numeric_dtype(series)
+                else series.map(parse_numeric_value).dropna()
+            ) if inferred_type == "numeric" else None
+            if inferred_type == "datetime" and not (
+                date_inference.date_format is not None or date_inference.is_datetime
+            ):
+                inferred_type = "categorical"
+                date_inference = DateFormatInference(None, ambiguous=True)
         classification = _semantic_classification(column, non_missing, inferred_type)
 
         if inferred_type == "datetime":
-            datetime_data[str(column)] = pd.to_datetime(
-                series, errors="coerce", format="mixed", utc=True
+            datetime_data[str(column)] = parse_datetime_series(
+                series, date_inference.date_format
+            )
+        elif date_inference.ambiguous:
+            date_warnings.append(
+                f"Column '{column}' contains ambiguous or inconsistent date formats and was kept categorical."
             )
 
         statistics = None
@@ -731,6 +756,7 @@ def analyze_dataframe(
                 for index, count in enumerate(counts)
             ]
             statistics = {
+                "count": int(len(numeric)),
                 "mean": round(float(numeric.mean()), 4),
                 "median": round(float(numeric.median()), 4),
                 "minimum": float(numeric.min()),
@@ -759,6 +785,8 @@ def analyze_dataframe(
                 "name": str(column),
                 "inferred_type": inferred_type,
                 "classification": classification,
+                "date_format": date_inference.date_format,
+                "date_format_ambiguous": date_inference.ambiguous,
                 "missing_count": missing_count,
                 "missing_percentage": round(missing_count / len(data) * 100, 2) if len(data) else 0,
                 "unique_count": int(non_missing.nunique()),
@@ -801,10 +829,13 @@ def analyze_dataframe(
         "count", "packet", "byte", "size", "weight", "height", "quantity",
         "volume", "temperature", "latency", "frequency",
     )
+    measure_metadata_by_name = {column["name"]: column for column in columns}
     measure_column = next(
         (
             name for name in visual_numeric_columns
-            if any(term in name.casefold() for term in measure_terms)
+            if measure_metadata_by_name[name]["classification"]
+            in {"currency", "percentage", "duration"}
+            or has_column_name_term(name, measure_terms)
         ),
         None,
     )
@@ -816,10 +847,16 @@ def analyze_dataframe(
             (column for column in columns if column["name"] == measure_column), {}
         )
         measure_classification = measure_metadata.get("classification")
-        if measure_column and (measure_classification in {"percentage", "duration"} or any(
-            term in measure_column.casefold()
-            for term in ("average", "mean", "score", "rating", "temperature", "temp", "age", "latency")
-        )):
+        if measure_column and (
+            measure_classification in {"percentage", "duration"}
+            or has_column_name_term(
+                measure_column,
+                (
+                    "average", "mean", "score", "rating", "temperature",
+                    "temp", "age", "latency",
+                ),
+            )
+        ):
             trend_aggregation = "mean"
         trend_frame = pd.DataFrame({"date": datetime_data[date_column]})
         if measure_column:
@@ -864,8 +901,10 @@ def analyze_dataframe(
         inferred_type = next((item["inferred_type"] for item in columns if item["name"] == str(name)), None)
         unique_count = int(series.dropna().nunique())
         if inferred_type in {"categorical", "boolean"} and 2 <= unique_count <= min(100, max(2, len(data) // 2)):
-            lowered_name = str(name).casefold()
-            if not any(term in lowered_name for term in ("id", "uuid", "guid", "hash", "key", "identifier", "code")):
+            if not has_column_name_term(
+                str(name),
+                ("id", "uuid", "guid", "hash", "key", "identifier", "code"),
+            ):
                 categorical_candidates.append(str(name))
 
     stacked_chart = None
@@ -901,7 +940,7 @@ def analyze_dataframe(
     measure_segment_charts = []
     feature_distribution_charts = []
     class_feature_charts = []
-    analytical_warnings = []
+    analytical_warnings = date_warnings.copy()
     target_summary = None
     measure_summary = None
     supporting_metrics = {}
@@ -932,7 +971,14 @@ def analyze_dataframe(
         ("average", ("cgpa", "score", "rating", "grade"), "mean"),
         ("median", ("cost", "amount", "price", "income", "revenue"), "median"),
     ):
-        candidate = next((column for column in columns if column["inferred_type"] == "numeric" and any(term in column["name"].casefold() for term in terms)), None)
+        candidate = next(
+            (
+                column for column in columns
+                if column["inferred_type"] == "numeric"
+                and has_column_name_term(column["name"], terms)
+            ),
+            None,
+        )
         if candidate is None:
             numeric_candidates = [column for column in columns if column["inferred_type"] == "numeric" and column["classification"] != "identifier" and column["name"] not in year_columns]
             candidate = numeric_candidates[0 if metric_name == "average" else min(1, len(numeric_candidates) - 1)] if numeric_candidates else None
@@ -953,7 +999,10 @@ def analyze_dataframe(
             "class_count": len(class_counts),
             "labeled_count": len(observed_targets),
         }
-        segment_charts, analytical_warnings = _build_segment_charts(data, columns, target_column, positive_label)
+        segment_charts, segment_warnings = _build_segment_charts(
+            data, columns, target_column, positive_label
+        )
+        analytical_warnings.extend(segment_warnings)
     elif target_column:
         target_values = data[target_column].astype("string").str.strip()
         target_values = target_values.mask(target_values.eq(""))
@@ -975,7 +1024,8 @@ def analyze_dataframe(
     )
     recommendations = _recommend_charts(columns, date_column, measure_column, correlations)
     classification_model = build_classification_model(data, columns, target_column)
-    insights = _build_insights(data, columns, measure_column, date_column, int(data.duplicated().sum()), missing_cells)
+    duplicate_rows = int(data.duplicated().sum())
+    insights = _build_insights(data, columns, measure_column, date_column, duplicate_rows, missing_cells)
 
     # Pre-aggregate category/measure pairs in the backend so the dashboard can
     # change its X and Y fields without calculating statistics in the browser.
@@ -1042,7 +1092,7 @@ def analyze_dataframe(
         "row_count": len(data),
         "column_count": len(data.columns),
         "missing_cells": missing_cells,
-        "duplicate_rows": int(data.duplicated().sum()),
+        "duplicate_rows": duplicate_rows,
         "columns": columns,
         "correlations": correlations,
         "date_column": date_column,

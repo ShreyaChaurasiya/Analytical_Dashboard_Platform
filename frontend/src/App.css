@@ -3892,6 +3892,7 @@ html[data-adp-theme="dark"] .dashboard-drilldown { border-color: #3c5142; backgr
 .dataset-chart-select { display: flex; flex-direction: column; gap: 4px; color: #7a8ba0; font-size: 10px; font-weight: 700; }
 .dataset-chart-select select { max-width: 150px; min-height: 31px; padding: 0 8px; border: 1px solid #d6e0ea; border-radius: 5px; background: #fff; color: #243951; font: inherit; font-size: 11px; }
 .dataset-pie-layout { display: grid; grid-template-columns: minmax(150px, .8fr) minmax(160px, 1fr); align-items: center; gap: 20px; margin-top: 16px; }
+.dataset-pie-layout > .dataset-chart-caption { grid-column: 1 / -1; }
 .dataset-pie-chart { display: block; width: min(100%, 230px); margin: auto; overflow: visible; }
 .dataset-donut-chart circle { stroke-linecap: butt; }
 .dataset-donut-total { fill: #1d3652; font-size: 17px; font-weight: 800; }

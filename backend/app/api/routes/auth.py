@@ -1,8 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_user_for_password_change
+from app.core.identity_encryption import IdentityEncryptionError
 from app.core.security import create_access_token, create_refresh_token, decode_refresh_token
 from app.models.user import RegistrationStatus, User
 from app.schemas.user import (
@@ -35,14 +36,61 @@ from app.services.auth_service import (
     verify_login_code,
 )
 from app.services.email_service import EmailDeliveryError
-from app.services.captcha_service import create_captcha, verify_captcha
+from app.services.auth_rate_limit_service import (
+    AuthRateLimitExceeded,
+    AuthRateLimitUnavailable,
+)
+from app.services.captcha_service import (
+    CaptchaStoreUnavailable,
+    create_captcha,
+    verify_captcha,
+)
 
 router = APIRouter()
 
 
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def _rate_limit_http_error(
+    error: AuthRateLimitExceeded | AuthRateLimitUnavailable,
+) -> HTTPException:
+    if isinstance(error, AuthRateLimitExceeded):
+        return HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(error),
+            headers={"Retry-After": str(error.retry_after)},
+        )
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Authentication is temporarily unavailable.",
+    )
+
+
 @router.get("/captcha", response_model=CaptchaResponse)
 def captcha() -> CaptchaResponse:
-    return CaptchaResponse(**create_captcha())
+    try:
+        return CaptchaResponse(**create_captcha())
+    except CaptchaStoreUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="CAPTCHA verification is temporarily unavailable.",
+        ) from exc
+
+
+def _verify_captcha_or_raise(token: str, answer: str) -> None:
+    try:
+        verify_captcha(token, answer)
+    except CaptchaStoreUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="CAPTCHA verification is temporarily unavailable.",
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
 
 
 @router.post(
@@ -51,10 +99,7 @@ def captcha() -> CaptchaResponse:
     status_code=status.HTTP_201_CREATED,
 )
 def register(payload: RegistrationCreate, db: Session = Depends(get_db)) -> RegistrationResponse:
-    try:
-        verify_captcha(payload.captcha_token, payload.captcha_code)
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    _verify_captcha_or_raise(payload.captcha_token, payload.captcha_code)
     try:
         return register_user(db, payload)
     except ValueError as exc:
@@ -70,23 +115,30 @@ def register(payload: RegistrationCreate, db: Session = Depends(get_db)) -> Regi
             status_code=status.HTTP_409_CONFLICT,
             detail="An account with these details already exists.",
         ) from exc
+    except IdentityEncryptionError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Identity-number encryption is not configured correctly.",
+        ) from exc
 
 
 @router.post("/login", response_model=LoginResponse)
 def login(
     payload: LoginRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> LoginResponse:
-    try:
-        verify_captcha(payload.captcha_token, payload.captcha_code)
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    _verify_captcha_or_raise(payload.captcha_token, payload.captcha_code)
     try:
         user = authenticate_user(
             db,
             username_or_email=payload.username,
             password=payload.password,
+            client_ip=_client_ip(request),
         )
+    except (AuthRateLimitExceeded, AuthRateLimitUnavailable) as exc:
+        raise _rate_limit_http_error(exc) from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -112,10 +164,15 @@ def login(
 @router.post("/login/verify-otp", response_model=LoginOtpVerifyResponse)
 def verify_login_otp(
     payload: LoginOtpVerifyRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> LoginOtpVerifyResponse:
     try:
-        user = verify_login_code(db, payload.challenge_id, payload.code)
+        user = verify_login_code(
+            db, payload.challenge_id, payload.code, client_ip=_client_ip(request)
+        )
+    except (AuthRateLimitExceeded, AuthRateLimitUnavailable) as exc:
+        raise _rate_limit_http_error(exc) from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -123,8 +180,12 @@ def verify_login_otp(
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
 
-    access_token = create_access_token(subject=str(user.id))
-    refresh_token = create_refresh_token(subject=str(user.id))
+    access_token = create_access_token(
+        subject=str(user.id), token_version=user.token_version
+    )
+    refresh_token = create_refresh_token(
+        subject=str(user.id), token_version=user.token_version
+    )
     return LoginOtpVerifyResponse(
         access_token=access_token,
         refresh_token=refresh_token,
@@ -143,20 +204,24 @@ def refresh_access_token(
     payload: RefreshTokenRequest,
     db: Session = Depends(get_db),
 ) -> RefreshTokenResponse:
-    subject = decode_refresh_token(payload.refresh_token)
-    if subject is None:
+    claims = decode_refresh_token(payload.refresh_token)
+    if claims is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="The refresh session has expired. Please sign in again.",
             headers={"WWW-Authenticate": "Bearer"},
         )
     try:
-        user_id = int(subject)
+        user_id = int(claims.subject)
     except ValueError:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh session.") from None
 
     user = db.get(User, user_id)
-    if user is None or user.status != RegistrationStatus.APPROVED.value:
+    if (
+        user is None
+        or user.status != RegistrationStatus.APPROVED.value
+        or user.token_version != claims.token_version
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="The refresh session is no longer valid. Please sign in again.",
@@ -164,8 +229,12 @@ def refresh_access_token(
         )
 
     return RefreshTokenResponse(
-        access_token=create_access_token(subject=subject),
-        refresh_token=create_refresh_token(subject=subject),
+        access_token=create_access_token(
+            subject=claims.subject, token_version=user.token_version
+        ),
+        refresh_token=create_refresh_token(
+            subject=claims.subject, token_version=user.token_version
+        ),
     )
 
 
@@ -193,14 +262,16 @@ def resend_login_otp(
 @router.post("/password/forgot", response_model=PasswordResetStartResponse)
 def forgot_password(
     payload: PasswordResetRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> PasswordResetStartResponse:
+    _verify_captcha_or_raise(payload.captcha_token, payload.captcha_code)
     try:
-        verify_captcha(payload.captcha_token, payload.captcha_code)
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    try:
-        challenge_id = start_password_reset(db, str(payload.email))
+        challenge_id = start_password_reset(
+            db, str(payload.email), client_ip=_client_ip(request)
+        )
+    except (AuthRateLimitExceeded, AuthRateLimitUnavailable) as exc:
+        raise _rate_limit_http_error(exc) from exc
     except EmailDeliveryError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -216,6 +287,7 @@ def forgot_password(
 @router.post("/password/reset", response_model=PasswordResetCompleteResponse)
 def reset_password(
     payload: PasswordResetCompleteRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> PasswordResetCompleteResponse:
     try:
@@ -224,7 +296,10 @@ def reset_password(
             challenge_id=payload.challenge_id,
             code=payload.code,
             new_password=payload.new_password,
+            client_ip=_client_ip(request),
         )
+    except (AuthRateLimitExceeded, AuthRateLimitUnavailable) as exc:
+        raise _rate_limit_http_error(exc) from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

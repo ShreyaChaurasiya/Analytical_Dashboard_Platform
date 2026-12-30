@@ -1,7 +1,3 @@
-from pathlib import Path
-
-from alembic import command
-from alembic.config import Config
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -25,13 +21,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
-@app.on_event("startup")
-def upgrade_database_schema() -> None:
-    """Apply tracked schema revisions before serving requests."""
-    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
-    command.upgrade(config, "head")
 @app.get("/api/Check_Status")
 def Health():
     return {"status": "ok"}

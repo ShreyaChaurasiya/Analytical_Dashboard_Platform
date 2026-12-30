@@ -11,8 +11,8 @@ from app.models.dataset_version import DatasetVersion
 from app.models.job import Job
 from app.models.quality_issue import QualityIssue
 from app.models.user import User  # noqa: F401 - registers foreign-key target metadata
-from app.services.analysis_input_service import load_analysis_input
-from app.services.analysis_service import analyze_dataframe, clean_dataframe
+from app.services.analysis_input_service import load_and_prepare
+from app.services.analysis_service import analyze_dataframe
 from app.services.job_service import mark_finished, mark_running, update_progress
 from app.services.quality_service import find_quality_issues
 from app.services.storage_service import get_dataset_file_path
@@ -41,6 +41,9 @@ def _quality_issues_for_input(dataframe, analysis_input, scope: dict) -> list[di
         populated = analysis_input.preparation_summary.get(
             "numeric_populated_values", {}
         )
+        examples = analysis_input.preparation_summary.get(
+            "numeric_unparseable_examples", {}
+        )
         for column_name in sorted(partial_numeric_columns):
             valid_count = int(parseable.get(column_name, 0))
             populated_count = int(populated.get(column_name, 0))
@@ -59,6 +62,8 @@ def _quality_issues_for_input(dataframe, analysis_input, scope: dict) -> list[di
                         "numeric_values": valid_count,
                         "unparsed_values": invalid_count,
                         "populated_values": populated_count,
+                        "unreadable_examples": examples.get(column_name, []),
+                        "suggested_action": "Confirm numeric conversion to analyze parseable values; unreadable values are excluded.",
                         "scope": "Exact count across the full dataset.",
                     },
                 }
@@ -91,16 +96,78 @@ def _quality_issues_for_input(dataframe, analysis_input, scope: dict) -> list[di
                 },
             }
         )
+    exact_issue_types = {"missing_values", "inconsistent_numeric_values"}
     for issue in issues:
         issue["details"] = {
             **(issue.get("details") or {}),
             "analysis_scope": scope,
         }
-        issue["description"] += (
-            f" Checked in a sample of {scope['rows_analyzed']:,} of "
-            f"{scope['total_rows']:,} rows."
-        )
+        if issue["issue_type"] not in exact_issue_types:
+            issue["description"] += (
+                f" Checked in a sample of {scope['rows_analyzed']:,} of "
+                f"{scope['total_rows']:,} rows."
+            )
     return issues
+
+
+def _apply_exact_numeric_aggregates(
+    results: dict,
+    numeric_aggregates: dict[str, dict[str, int | float]],
+) -> None:
+    for column in results.get("columns", []):
+        name = column["name"]
+        aggregate = numeric_aggregates.get(name)
+        statistics = column.get("statistics")
+        if not statistics:
+            continue
+        sampled_metrics = {
+            "median": "sample",
+            "minimum": "sample",
+            "maximum": "sample",
+            "variance": "sample",
+            "first_quartile": "sample",
+            "third_quartile": "sample",
+            "standard_deviation": "sample",
+        }
+        if aggregate:
+            count = int(aggregate["count"])
+            total = float(aggregate["sum"])
+            statistics.update(
+                count=count,
+                mean=round(total / count, 4) if count else 0,
+                sum=round(total, 4),
+            )
+            column["statistics_scope"] = {
+                **sampled_metrics,
+                "count": "full",
+                "mean": "full",
+                "sum": "full",
+            }
+        else:
+            column["statistics_scope"] = {
+                key: "sample"
+                for key in statistics
+            }
+
+    summary = results.get("measure_summary")
+    if summary:
+        aggregate = numeric_aggregates.get(summary["column"])
+        if aggregate:
+            count = int(aggregate["count"])
+            total = float(aggregate["sum"])
+            summary.update(
+                count=count,
+                mean=round(total / count, 4) if count else 0,
+                sum=round(total, 4),
+            )
+        summary["scope"] = {
+            metric: (
+                "full"
+                if metric in {"count", "mean", "sum"} and aggregate
+                else "sample"
+            )
+            for metric in ("count", "mean", "median", "minimum", "maximum", "sum")
+        }
 
 
 @celery_app.task(name="app.workers.tasks.process_analysis_job", bind=True)
@@ -120,7 +187,7 @@ def process_analysis_job(self, job_id: str, target_column: str | None = None) ->
         if not path.is_file():
             raise ValueError("The stored dataset file is unavailable.")
 
-        data = load_analysis_input(
+        data = load_and_prepare(
             path,
             dataset.file_type or "",
             report_progress=lambda value: update_progress(db, job, value),
@@ -130,20 +197,76 @@ def process_analysis_job(self, job_id: str, target_column: str | None = None) ->
             "total_rows": data.row_count,
             "rows_analyzed": len(data.dataframe),
             "sampled": data.sampled,
-            "exact_metrics": ["row_count", "missing_cells", "per_column_missing_counts"],
+            "exact_metrics": [
+                "row_count",
+                "missing_cells",
+                "per_column_missing_counts",
+                "numeric_counts",
+                "numeric_sums",
+                "numeric_means",
+            ],
             "sample_metrics": (
-                ["distributions", "correlations", "trends", "duplicates", "outliers"]
+                [
+                    "column_medians_and_extrema",
+                    "column_unique_counts",
+                    "histograms",
+                    "top_values",
+                    "correlations",
+                    "trends",
+                    "measure_summary_median_and_extrema",
+                    "duplicate_rows",
+                    "outlier_checks",
+                    "categorical_distributions",
+                    "chart_breakdowns",
+                    "target_class_counts",
+                    "non_overview_insights",
+                ]
                 if data.sampled
                 else []
             ),
         }
         update_progress(db, job, 70)
-        cleaned_dataframe = clean_dataframe(data.dataframe)
+        prepared_dataframe = data.dataframe
         results = analyze_dataframe(
-            cleaned_dataframe,
+            prepared_dataframe,
             type_overrides={**data.type_overrides, **(dataset.column_type_overrides or {})},
             target_column=target_column,
         )
+        if data.sampled:
+            _apply_exact_numeric_aggregates(
+                results,
+                data.preparation_summary.get("numeric_aggregates", {}),
+            )
+            for column in results["columns"]:
+                column["unique_count_scope"] = "sample"
+                column["histogram_scope"] = "sample"
+                column["top_values_scope"] = "sample"
+            if results.get("measure_summary"):
+                analysis_scope["measure_summary_scope"] = results[
+                    "measure_summary"
+                ]["scope"]
+            for key in (
+                "correlations",
+                "trend",
+                "stacked_chart",
+                "segment_charts",
+                "measure_segment_charts",
+                "feature_distribution_charts",
+                "class_feature_charts",
+                "axis_charts",
+                "target",
+            ):
+                if results.get(key):
+                    analysis_scope.setdefault("sampled_result_fields", []).append(key)
+            for insight in results.get("insights", []):
+                insight["scope"] = (
+                    "full" if insight["kind"] == "overview" else "sample"
+                )
+                if insight["kind"] == "overview":
+                    insight["text"] = (
+                        f"The dataset contains {data.row_count:,} records across "
+                        f"{len(data.dataframe.columns)} columns."
+                    )
         results["row_count"] = data.row_count
         results["missing_cells"] = data.exact_missing_cells
         results["analysis_scope"] = analysis_scope
@@ -157,7 +280,7 @@ def process_analysis_job(self, job_id: str, target_column: str | None = None) ->
                 )
 
         update_progress(db, job, 84)
-        issues = _quality_issues_for_input(cleaned_dataframe, data, analysis_scope)
+        issues = _quality_issues_for_input(prepared_dataframe, data, analysis_scope)
         analysis = Analysis(
             dataset_id=dataset.id,
             dataset_version_id=version.id,

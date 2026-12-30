@@ -5,9 +5,17 @@ import hashlib
 import hmac
 import secrets
 import os
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from jose import JWTError, jwt
+
+
+@dataclass(frozen=True)
+class TokenClaims:
+    subject: str
+    token_version: int
+
 
 def generate_temporary_password(length: int = 16) -> str:
     alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%"
@@ -53,6 +61,7 @@ REFRESH_TOKEN_EXPIRE_HOURS = int(os.getenv("REFRESH_TOKEN_EXPIRE_HOURS", "24"))
 def create_access_token(
     *,
     subject: str,
+    token_version: int,
     expires_delta: timedelta | None = None,
 ) -> str:
     secret_key = os.getenv("JWT_SECRET_KEY")
@@ -71,12 +80,18 @@ def create_access_token(
         "iat": now,
         "exp": expires_at,
         "type": "access",
+        "token_version": token_version,
     }
 
     return jwt.encode(payload, secret_key, algorithm=JWT_ALGORITHM)
 
 
-def create_refresh_token(*, subject: str, expires_delta: timedelta | None = None) -> str:
+def create_refresh_token(
+    *,
+    subject: str,
+    token_version: int,
+    expires_delta: timedelta | None = None,
+) -> str:
     secret_key = os.getenv("JWT_SECRET_KEY")
     if not secret_key:
         raise RuntimeError("JWT_SECRET_KEY is not configured")
@@ -92,11 +107,12 @@ def create_refresh_token(*, subject: str, expires_delta: timedelta | None = None
         "iat": now,
         "exp": expires_at,
         "type": "refresh",
+        "token_version": token_version,
     }
     return jwt.encode(payload, secret_key, algorithm=JWT_ALGORITHM)
 
 
-def decode_access_token(token: str) -> str | None:
+def _decode_token(token: str, expected_type: str) -> TokenClaims | None:
     secret_key = os.getenv("JWT_SECRET_KEY")
     if not secret_key:
         raise RuntimeError("JWT_SECRET_KEY is not configured")
@@ -110,27 +126,26 @@ def decode_access_token(token: str) -> str | None:
     except JWTError:
         return None
 
-    if payload.get("type", "access") != "access":
+    if payload.get("type") != expected_type:
         return None
 
     subject = payload.get("sub")
-    if not isinstance(subject, str) or not subject:
+    token_version = payload.get("token_version", 1)
+    if (
+        not isinstance(subject, str)
+        or not subject
+        or not isinstance(token_version, int)
+        or isinstance(token_version, bool)
+        or token_version < 1
+    ):
         return None
 
-    return subject
+    return TokenClaims(subject=subject, token_version=token_version)
 
 
-def decode_refresh_token(token: str) -> str | None:
-    secret_key = os.getenv("JWT_SECRET_KEY")
-    if not secret_key:
-        raise RuntimeError("JWT_SECRET_KEY is not configured")
+def decode_access_token(token: str) -> TokenClaims | None:
+    return _decode_token(token, "access")
 
-    try:
-        payload = jwt.decode(token, secret_key, algorithms=[JWT_ALGORITHM])
-    except JWTError:
-        return None
 
-    if payload.get("type") != "refresh":
-        return None
-    subject = payload.get("sub")
-    return subject if isinstance(subject, str) and subject else None
+def decode_refresh_token(token: str) -> TokenClaims | None:
+    return _decode_token(token, "refresh")
