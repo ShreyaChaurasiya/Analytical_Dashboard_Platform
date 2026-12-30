@@ -24,8 +24,32 @@ function GuidedDashboardResultsPage() {
 
     useEffect(() => {
         if (!state?.autoPrint || hasAutoPrinted.current) return;
-        hasAutoPrinted.current = true;
-        window.print();
+        const collapsibleSections = Array.from(
+            document.querySelectorAll(".guided-dashboard-results-page details"),
+        );
+        const previousOpenStates = collapsibleSections.map((section) => section.open);
+        collapsibleSections.forEach((section) => { section.open = true; });
+
+        const restoreSections = () => {
+            window.removeEventListener("afterprint", restoreSections);
+            collapsibleSections.forEach((section, index) => {
+                section.open = previousOpenStates[index];
+            });
+        };
+        window.addEventListener("afterprint", restoreSections);
+
+        let secondFrame = 0;
+        const firstFrame = window.requestAnimationFrame(() => {
+            secondFrame = window.requestAnimationFrame(() => {
+                hasAutoPrinted.current = true;
+                window.print();
+            });
+        });
+        return () => {
+            window.cancelAnimationFrame(firstFrame);
+            if (secondFrame) window.cancelAnimationFrame(secondFrame);
+            restoreSections();
+        };
     }, [state?.autoPrint]);
 
     return (

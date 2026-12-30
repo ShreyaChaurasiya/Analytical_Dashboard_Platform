@@ -3779,6 +3779,7 @@ html[data-adp-theme="dark"] .dashboard-widget-options { border-color: #3c5142; b
 html[data-adp-theme="dark"] .dashboard-layout-status { color: #8bd0a7; }
 @media (max-width: 720px) { .dashboard-editor-fields { grid-template-columns: 1fr; }.workspace-actions { margin-top: 0; justify-content: flex-start; } }
 @media print {
+    @page { size: auto; margin: 12mm; }
     .site-header, .site-footer, .workspace-sidebar, .workspace-show-control,
     .workspace-actions, .dashboard-filterbar, .dashboard-editor,
     .analysis-progress-card, .dashboard-layout-status { display: none !important; }
@@ -3796,6 +3797,68 @@ html[data-adp-theme="dark"] .dashboard-layout-status { color: #8bd0a7; }
     .dashboard-panel, .metric-card { box-shadow: none !important; border-color: #cbd5df !important; }
     .dataset-insight-panel { grid-column: 1 / -1 !important; }
     a { color: inherit !important; text-decoration: none !important; }
+
+    /* Keep the generated dashboard's on-screen palette and chart fills in PDF output. */
+    .guided-dashboard-results-page,
+    .guided-dashboard-results-page * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+    }
+    .guided-dashboard-results-page {
+        width: 100% !important;
+        max-width: none !important;
+        padding: 0 !important;
+        background: #f7f1e9 !important;
+        color: #231b23 !important;
+    }
+    .guided-dashboard-results-page > .workspace-topbar {
+        display: flex !important;
+        min-height: 0 !important;
+        margin-bottom: 16px !important;
+        break-inside: avoid;
+    }
+    .guided-dashboard-results-page .guided-answer-comparison {
+        break-inside: avoid-page;
+    }
+    .guided-dashboard-results-page .guided-classification-details-collapsible {
+        break-inside: auto;
+        overflow: visible !important;
+    }
+    .guided-dashboard-results-page .guided-classification-details-collapsible > summary { display: none !important; }
+    .guided-dashboard-results-page .guided-classification-details-collapsible > .guided-classification-results {
+        display: block !important;
+        width: 100% !important;
+        max-height: none !important;
+        overflow: visible !important;
+        margin-top: 12px;
+        padding: 14px;
+        break-inside: auto;
+    }
+    .guided-dashboard-results-page .guided-classification-results,
+    .guided-dashboard-results-page .guided-classification-details,
+    .guided-dashboard-results-page .guided-classification-metrics {
+        overflow: visible !important;
+        break-inside: auto;
+    }
+    .guided-dashboard-results-page .guided-classification-details {
+        grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) !important;
+    }
+    .guided-dashboard-results-page .guided-classification-details article {
+        break-inside: avoid-page;
+    }
+    .guided-dashboard-results-page .guided-table-wrap {
+        overflow: visible !important;
+    }
+    .guided-dashboard-results-page .guided-classification-table {
+        width: 100% !important;
+        table-layout: fixed;
+        font-size: 8px;
+    }
+    .guided-dashboard-results-page .guided-classification-table th,
+    .guided-dashboard-results-page .guided-classification-table td {
+        padding: 3px;
+        overflow-wrap: anywhere;
+    }
 }
 html[data-adp-theme="dark"] .settings-email-change .settings-card-heading h3 { color: #eef5ef; }
 html[data-adp-theme="dark"] .settings-email-change .settings-email-code-note { color: #bdcbbf; }
